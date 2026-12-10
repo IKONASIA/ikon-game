@@ -210,3 +210,7 @@ footer{text-align:center;padding:27px 15px;color:#647992;font-size:9px;letter-sp
   .puzzle-preview img { max-height: 280px; }
   .puzzle-preview-count { font-size: 9px; padding: 8px; }
 }
+
+
+/* Prevent answers while all player screens are loading the current question. */
+#tasks.question-waiting { opacity: .78; pointer-events: none; }
