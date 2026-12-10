@@ -13,6 +13,9 @@ let serverTimeOffset = 0;
 
 let poller = null;
 let ticker = null;
+let refreshInFlight = false;
+let readySentKey = "";
+let renderedStartAt = 0;
 
 let answered = {};
 let renderedRound = "";
@@ -191,17 +194,23 @@ async function join() {
 ========================= */
 
 function startPolling() {
-  if (poller) clearInterval(poller);
-
-  refresh();
-  poller = setInterval(refresh, 5000);
-
+  if (poller) clearTimeout(poller);
   if (ticker) clearInterval(ticker);
+  refresh();
+  const scheduleNextPoll = () => {
+    poller = setTimeout(async () => {
+      if (!refreshInFlight) await refresh();
+      scheduleNextPoll();
+    }, 4500 + Math.floor(Math.random() * 2500));
+  };
+  scheduleNextPoll();
   ticker = setInterval(renderTimer, 250);
 }
 
 
 async function refresh() {
+  if (refreshInFlight) return;
+  refreshInFlight = true;
   try {
     const requestStartedAt = Date.now();
 
@@ -228,6 +237,8 @@ async function refresh() {
   } catch (e) {
     $("connection").textContent = "● Reconnecting";
     console.warn(e);
+  } finally {
+    refreshInFlight = false;
   }
 }
 
@@ -236,7 +247,7 @@ async function refresh() {
 function startHeartbeat(){
   if(heartbeatTimer) clearInterval(heartbeatTimer);
   const beat=()=>{if(!room||!regNo||!playerId||terminatedLocally)return;api("heartbeat",{room,regNo,playerId}).catch(e=>console.warn("heartbeat",e));};
-  beat(); heartbeatTimer=setInterval(beat,15000);
+  beat(); heartbeatTimer=setInterval(beat,30000);
 }
 function showViolationWarning(){
   if(terminatedLocally||!room||focusViolationTimer||!state||Number(state.currentRound)<0||state.finished)return;
@@ -323,8 +334,24 @@ function render() {
     riddleSelections = {};
     quizSelections = {};
     clearPuzzleStates();
-
+    renderedStartAt = 0;
     renderTasks(r);
+    announceQuestionDisplayed(r, currentKey);
+  }
+
+  const liveStartAt = Number(state.roundStartedAt || 0);
+  if (liveStartAt > 0 && renderedStartAt !== liveStartAt) {
+    renderedStartAt = liveStartAt;
+    clearPuzzleStates();
+    renderTasks(r);
+  }
+
+  const questionArea = $("tasks");
+  if (questionArea) questionArea.classList.toggle("question-waiting", !Number(state.roundStartedAt || 0));
+  if (!Number(state.roundStartedAt || 0)) {
+    $("feedback").textContent = "Loading question on all player screens… Timer will start when everyone is ready.";
+    $("teamTimer").textContent = "WAIT";
+    $("teamProgress").style.width = "0%";
   }
 
   if (
@@ -346,6 +373,38 @@ function render() {
   }
 }
 
+
+function announceQuestionDisplayed(r, currentKey) {
+  const version = Number(state?.questionVersion || 0);
+  const key = `${room}:${version}:${currentKey}`;
+  if (readySentKey === key || Number(state?.roundStartedAt || 0) > 0) return;
+  readySentKey = key;
+  const area = $("tasks");
+  const images = area ? Array.from(area.querySelectorAll("img")) : [];
+  const loaded = images.map(img => {
+    if (img.complete) return Promise.resolve();
+    return new Promise(resolve => {
+      img.addEventListener("load", resolve, { once: true });
+      img.addEventListener("error", resolve, { once: true });
+    });
+  });
+  Promise.all(loaded).then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    .then(() => api("ackQuestionReady", { room, regNo, playerId, questionVersion: version }))
+    .then(result => {
+      if (result?.retry) {
+        setTimeout(() => api("ackQuestionReady", { room, regNo, playerId, questionVersion: version })
+          .then(next => { if (next?.started && state && Number(state.questionVersion || 0) === version) { state.roundStartedAt = Number(next.roundStartedAt || Date.now()); state.questionReadyAt = state.roundStartedAt; render(); renderTimer(); } })
+          .catch(error => console.warn("Question-ready retry", error)), 1200);
+      }
+      if (result?.started && state && Number(state.questionVersion || 0) === version) {
+        state.roundStartedAt = Number(result.roundStartedAt || Date.now());
+        state.questionReadyAt = state.roundStartedAt;
+        render();
+        renderTimer();
+      }
+    })
+    .catch(error => { readySentKey = ""; console.warn("Question ready acknowledgement", error); });
+}
 
 /* =========================
    RENDER TASKS
@@ -488,7 +547,11 @@ function setupPuzzleTask(t, i) {
     previewTimer: null, taskIndex: i
   };
 
-  const roundStart = Number(state.roundStartedAt || Date.now());
+  const roundStart = Number(state.roundStartedAt || 0);
+  if (!roundStart) {
+    if (count) count.textContent = "WAIT";
+    return;
+  }
   const updatePreview = () => {
     const elapsed = Math.max(0, (Date.now() + serverTimeOffset - roundStart) / 1000);
     const remaining = Math.max(0, previewSec - elapsed);
@@ -957,8 +1020,12 @@ function renderTimer() {
     duration = Number(r.durationSec) || 60;
   }
 
-  const startedAt =
-    Number(state.roundStartedAt || 0);
+  const startedAt = Number(state.roundStartedAt || 0);
+  if (!startedAt) {
+    $("teamTimer").textContent = "WAIT";
+    $("teamProgress").style.width = "0%";
+    return;
+  }
 
   const synchronizedNow =
     Date.now() + serverTimeOffset;
