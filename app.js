@@ -21,6 +21,10 @@ let renderedRound = "";
 let riddleSelections = {};
 
 let playerId = "";
+let heartbeatTimer = null;
+let focusViolationTimer = null;
+let violationOverlay = null;
+let terminatedLocally = false;
 
 function getOrCreatePlayerId(regNo) {
   const key = "ikonBrainBattlePlayerId_" + regNo;
@@ -158,8 +162,7 @@ async function join() {
     );
 
     $("teamName").textContent =
-      (team === "A" ? "🔵 TEAM A" : "🔴 TEAM B") +
-      " • " + playerName;
+      "🏁 " + (d.teamName || ("TEAM " + team)) + " • " + playerName;
 
     $("teamTitle").textContent =
       d.resumed
@@ -168,8 +171,10 @@ async function join() {
 
     $("loginMessage").textContent = "";
 
+    terminatedLocally = false;
     screen("team");
     startPolling();
+    startHeartbeat();
 
   } catch (e) {
     $("loginMessage").textContent = e.message;
@@ -225,6 +230,23 @@ async function refresh() {
 }
 
 
+
+function startHeartbeat(){
+  if(heartbeatTimer) clearInterval(heartbeatTimer);
+  const beat=()=>{if(!room||!regNo||!playerId||terminatedLocally)return;api("heartbeat",{room,regNo,playerId}).catch(e=>console.warn("heartbeat",e));};
+  beat(); heartbeatTimer=setInterval(beat,15000);
+}
+function showViolationWarning(){
+  if(terminatedLocally||!room||focusViolationTimer||!state||Number(state.currentRound)<0||state.finished)return;
+  const overlay=document.createElement("div");overlay.id="focusWarning";overlay.style.cssText="position:fixed;inset:0;z-index:99999;background:#06101eeF;display:grid;place-items:center;padding:24px;color:#fff;text-align:center;font-family:Arial";
+  overlay.innerHTML=`<div style="max-width:440px;background:#14243a;border:1px solid #edc66d;border-radius:18px;padding:28px"><h2 style="color:#edc66d">⚠ Return to the Battle!</h2><p>Tab/app switch detected. Return within <strong id="focusCount">5</strong> seconds or your player session will be terminated.</p></div>`;document.body.appendChild(overlay);violationOverlay=overlay;
+  let left=5;const tick=()=>{const el=$("focusCount");if(el)el.textContent=left;if(left<=0){clearInterval(focusViolationTimer);focusViolationTimer=null;api("terminatePlayer",{room,regNo,playerId}).finally(()=>{terminatedLocally=true;screen("home");$("loginMessage").textContent="Your session was terminated for leaving the battle. Contact your teacher.";});return;}left--;};tick();focusViolationTimer=setInterval(tick,1000);
+}
+function cancelViolationWarning(){if(focusViolationTimer){clearInterval(focusViolationTimer);focusViolationTimer=null;}if(violationOverlay){violationOverlay.remove();violationOverlay=null;}}
+document.addEventListener("visibilitychange",()=>{if(document.hidden)showViolationWarning();else cancelViolationWarning();});
+window.addEventListener("blur",()=>{if(!document.hidden)showViolationWarning();});
+window.addEventListener("focus",()=>{if(!document.hidden)cancelViolationWarning();});
+
 /* =========================
    CURRENT ROUND IDENTIFIER
 ========================= */
@@ -249,10 +271,7 @@ function render() {
   const idx = Number(state.currentRound ?? -1);
   const rounds = state.rounds || [];
 
-  const scores = state.scores || {
-    A: 0,
-    B: 0
-  };
+  const scores = state.scores || {};
 
   $("teamScore").textContent = scores[team] || 0;
 
@@ -851,223 +870,20 @@ function setText(id, value) {
 
 
 function showFinal() {
-  const s = state.scores || {
-    A: 0,
-    B: 0
-  };
-
-  const scoreA = Number(s.A || 0);
-  const scoreB = Number(s.B || 0);
-
-  setText("finalScoreA", scoreA);
-  setText("finalScoreB", scoreB);
-
-  setText(
-    "finalNameA",
-    state.teams?.A?.name || "TEAM A"
-  );
-
-  setText(
-    "finalNameB",
-    state.teams?.B?.name || "TEAM B"
-  );
-
-  setText(
-    "membersTitleA",
-    state.teams?.A?.name || "TEAM A"
-  );
-
-  setText(
-    "membersTitleB",
-    state.teams?.B?.name || "TEAM B"
-  );
-
-
-  const tbWinner = state.tieBreaker?.winner || "";
-
-  let winnerText;
-
-  if (tbWinner === "A") {
-    winnerText =
-      "🏆 " + (state.teams?.A?.name || "TEAM A") +
-      " WINS THE TIE BREAKER!";
-
-  } else if (tbWinner === "B") {
-    winnerText =
-      "🏆 " + (state.teams?.B?.name || "TEAM B") +
-      " WINS THE TIE BREAKER!";
-
-  } else if (state.tieBreaker) {
-    winnerText =
-      "🤝 MATCH DRAW — TIE BREAKER QUESTIONS EXHAUSTED";
-
-  } else {
-    winnerText = scoreA === scoreB
-      ? "🤝 IT'S A DRAW!"
-      : scoreA > scoreB
-        ? "🏆 " + (state.teams?.A?.name || "TEAM A") + " WINS!"
-        : "🏆 " + (state.teams?.B?.name || "TEAM B") + " WINS!";
-  }
-
-  setText("winner", winnerText);
-
-
-  const individual = state.individualScores || {
-    A: [],
-    B: []
-  };
-
-  const allMembers = [
-    ...(individual.A || []),
-    ...(individual.B || [])
-  ].sort((a, b) =>
-    Number(b.score || 0) - Number(a.score || 0)
-  );
-
-  const topA = (individual.A || [])[0];
-  const topB = (individual.B || [])[0];
-
-
-  const topHTML = (member, teamLabel, teamClass) => member ? `
-    <article class="mvp-card ${teamClass}">
-      <div class="mvp-crown">♛</div>
-
-      <span class="mvp-label">
-        ${safe(teamLabel)} • TOP SCORER
-      </span>
-
-      <strong>${safe(member.name)}</strong>
-
-      <span class="mvp-reg">
-        ${safe(member.regNo)}
-      </span>
-
-      <b>
-        ${Number(member.score || 0)}
-        <small>PTS</small>
-      </b>
-    </article>
-  ` : `
-    <article class="mvp-card ${teamClass}">
-      <span class="mvp-label">
-        ${safe(teamLabel)}
-      </span>
-
-      <strong>No player data</strong>
-
-      <b>
-        0 <small>PTS</small>
-      </b>
-    </article>
-  `;
-
-
-  const mvpArea = $("topPerformers");
-
-  if (mvpArea) {
-    mvpArea.innerHTML =
-      topHTML(
-        topA,
-        state.teams?.A?.name || "TEAM A",
-        "mvp-a"
-      ) +
-      topHTML(
-        topB,
-        state.teams?.B?.name || "TEAM B",
-        "mvp-b"
-      );
-  }
-
-
-  const makeTable = teamKey => {
-    const list = individual[teamKey] || [];
-
-    if (!list.length) {
-      return `
-        <div class="empty-members">
-          No joined member records found.
-        </div>`;
-    }
-
-    return `
-      <div class="member-table-wrap">
-
-        <table class="member-table">
-
-          <thead>
-            <tr>
-              <th>RANK</th>
-              <th>TEAM MEMBER</th>
-              <th>REG. NO.</th>
-              <th>ATTEMPTS</th>
-              <th>SCORE</th>
-            </tr>
-          </thead>
-
-          <tbody>
-            ${list.map(m => `
-              <tr class="${Number(m.rank) === 1 ? "rank-first" : ""}">
-
-                <td>
-                  <span class="rank-pill">
-                    ${Number(m.rank) === 1
-                      ? "🥇"
-                      : "#" + Number(m.rank)}
-                  </span>
-                </td>
-
-                <td>
-                  <strong>${safe(m.name)}</strong>
-                </td>
-
-                <td>${safe(m.regNo)}</td>
-
-                <td>${Number(m.attempts || 0)}</td>
-
-                <td>
-                  <strong class="member-points">
-                    ${Number(m.score || 0)}
-                  </strong>
-                </td>
-
-              </tr>
-            `).join("")}
-          </tbody>
-
-        </table>
-      </div>`;
-  };
-
-
-  const memberA = $("membersA");
-  const memberB = $("membersB");
-
-  if (memberA) {
-    memberA.innerHTML = makeTable("A");
-  }
-
-  if (memberB) {
-    memberB.innerHTML = makeTable("B");
-  }
-
-
-  const totalMembers = $("totalMembers");
-
-  if (totalMembers) {
-    totalMembers.textContent = allMembers.length;
-  }
-
-
-  const totalAttempts = $("totalAttempts");
-
-  if (totalAttempts) {
-    totalAttempts.textContent = allMembers.reduce(
-      (n, m) => n + Number(m.attempts || 0),
-      0
-    );
-  }
-
-  screen("result");
+  const codes=state.teamCodes||Object.keys(state.teams||{}), scores=state.scores||{}, individual=state.individualScores||{};
+  const winner=state.winner||state.tieBreaker?.winner||"";
+  const all=codes.flatMap(c=>individual[c]||[]).sort((a,b)=>Number(b.score||0)-Number(a.score||0));
+  const root=$("result");
+  setText("winner",winner ? "🏆 "+(state.teams?.[winner]?.name||winner)+" WINS THIS MATCH!" : "MATCH DRAW — ADMIN REVIEW REQUIRED");
+  $("dynamicScores").innerHTML=codes.map((c,i)=>'<article class="team-score-card '+(i%2?'team-b-card':'team-a-card')+'"><div class="team-card-top"><span class="team-symbol">'+safe(c)+'</span><span class="team-caption">TEAM TOTAL</span></div><h3>'+safe(state.teams?.[c]?.name||c)+'</h3><strong class="team-total">'+Number(scores[c]||0)+'</strong><small>POINTS</small></article>').join("");
+  const top=all.slice(0,3);
+  $("topPerformers").innerHTML=top.map((m,i)=>'<article class="mvp-card '+(i%2?'mvp-b':'mvp-a')+'"><div class="mvp-crown">'+(i===0?'♛':'★')+'</div><span class="mvp-label">'+safe(m.team)+' • TOP SCORER</span><strong>'+safe(m.name)+'</strong><span class="mvp-reg">'+safe(m.regNo)+'</span><b>'+Number(m.score||0)+' <small>PTS</small></b></article>').join("")||'<p>No player data.</p>';
+  $("dynamicMembers").innerHTML=codes.map(c=>{
+    const list=individual[c]||[];
+    const rows=list.map(m=>'<tr><td><span class="rank-pill">'+(Number(m.rank)===1?'🥇':'#'+Number(m.rank))+'</span></td><td><strong>'+safe(m.name)+'</strong></td><td>'+safe(m.regNo)+'</td><td>'+Number(m.attempts||0)+'</td><td><strong class="member-points">'+Number(m.score||0)+'</strong></td></tr>').join("");
+    return '<article class="members-card"><div class="members-heading"><span class="team-symbol">'+safe(c)+'</span><div><h3>'+safe(state.teams?.[c]?.name||c)+'</h3><small>PLAYER RANKING</small></div></div>'+(list.length?'<div class="member-table-wrap"><table class="member-table"><thead><tr><th>RANK</th><th>TEAM MEMBER</th><th>REG. NO.</th><th>ATTEMPTS</th><th>SCORE</th></tr></thead><tbody>'+rows+'</tbody></table></div>':'<div class="empty-members">No joined member records found.</div>')+'</article>';
+  }).join("");
+  setText("totalMembers",all.length);setText("totalAttempts",all.reduce((n,m)=>n+Number(m.attempts||0),0));screen("result");
 }
 
 
