@@ -410,6 +410,38 @@ function announceQuestionDisplayed(r, currentKey) {
    RENDER TASKS
 ========================= */
 
+// Stable per-player question order. The same question bank is used for the
+// round, but every registration number gets its own deterministic shuffle.
+// Including room/team/round keeps orders independent between battles and rounds,
+// while refresh/rejoin preserves the player's order for the active round.
+function playerQuestionOrder(tasks, roundNo) {
+  const list = Array.isArray(tasks) ? tasks.slice() : [];
+  if (list.length < 2) return list;
+
+  const seedText = `${room}|${team}|${regNo}|${Number(roundNo)}`;
+  let seed = 2166136261;
+  for (let i = 0; i < seedText.length; i++) {
+    seed ^= seedText.charCodeAt(i);
+    seed = Math.imul(seed, 16777619);
+  }
+
+  // Mulberry32 seeded PRNG: reproducible across refreshes for this player.
+  let randomState = seed >>> 0;
+  const random = () => {
+    randomState += 0x6D2B79F5;
+    let t = randomState;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+
+  for (let i = list.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [list[i], list[j]] = [list[j], list[i]];
+  }
+  return list;
+}
+
 function renderTasks(r) {
   const area = $("tasks");
 
@@ -417,11 +449,15 @@ function renderTasks(r) {
     Number(r.roundNo) === 4 ||
     String(r.type || "").toUpperCase() === "RIDDLE";
 
-  area.innerHTML = (r.tasks || [])
+  // Keep the server's taskNo attached to each question. Visual position is
+  // randomized per player; scoring and duplicate-submit checks still use taskNo.
+  const playerTasks = playerQuestionOrder(r.tasks || [], r.roundNo);
+
+  area.innerHTML = playerTasks
     .map((t, i) => taskHTML(t, i, isRiddleRound))
     .join("");
 
-  (r.tasks || []).forEach((t, i) => {
+  playerTasks.forEach((t, i) => {
 
     // ROUND 4 MCQ: students may change selection until final submit.
     if (isRiddleRound) {
