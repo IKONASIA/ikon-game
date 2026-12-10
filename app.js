@@ -19,6 +19,8 @@ let renderedRound = "";
 
 // Round 4 riddle challenge: one option can be selected, then submitted.
 let riddleSelections = {};
+let quizSelections = {};
+let puzzleStates = {};
 
 let playerId = "";
 let heartbeatTimer = null;
@@ -319,6 +321,8 @@ function render() {
     renderedRound = currentKey;
     answered = {};
     riddleSelections = {};
+    quizSelections = {};
+    clearPuzzleStates();
 
     renderTasks(r);
   }
@@ -360,73 +364,69 @@ function renderTasks(r) {
 
   (r.tasks || []).forEach((t, i) => {
 
-    // ROUND 4: FOUR OPTIONS + SEPARATE SUBMIT BUTTON
+    // ROUND 4 MCQ: students may change selection until final submit.
     if (isRiddleRound) {
-      const optionButtons = area.querySelectorAll(
-        `[data-riddle-option="${i}"]`
-      );
-
-      const submitButton = area.querySelector(
-        `[data-riddle-submit="${i}"]`
-      );
+      const optionButtons = area.querySelectorAll(`[data-riddle-option="${i}"]`);
+      const submitButton = area.querySelector(`[data-riddle-submit="${i}"]`);
 
       optionButtons.forEach(btn => {
         btn.addEventListener("click", () => {
-          if (
-            riddleSelections[i] !== undefined ||
-            answered[i]
-          ) return;
-
+          if (answered[i]) return;
           riddleSelections[i] = btn.dataset.answer;
-
           optionButtons.forEach(option => {
-            option.disabled = true;
-
-            option.classList.toggle(
-              "selected",
-              option === btn
-            );
-
-            option.setAttribute(
-              "aria-pressed",
-              option === btn ? "true" : "false"
-            );
+            option.classList.toggle("selected", option === btn);
+            option.setAttribute("aria-pressed", option === btn ? "true" : "false");
           });
-
-          if (submitButton) {
-            submitButton.disabled = false;
-          }
-
-          $("feedback").textContent =
-            "Option selected. Press SUBMIT ANSWER to lock your response.";
+          if (submitButton) submitButton.disabled = false;
+          $("feedback").textContent = "Answer selected. You can change it before submitting.";
         });
       });
 
       if (submitButton) {
         submitButton.disabled = true;
-
         submitButton.addEventListener("click", () => {
           if (riddleSelections[i] === undefined) {
-            $("feedback").textContent =
-              "Please select one option first.";
+            $("feedback").textContent = "Please select one option first.";
             return;
           }
-
           send(i, t.taskNo, riddleSelections[i]);
         });
       }
-
       return;
     }
 
+    // ROUND 5: IMAGE SHUFFLE PUZZLE.
+    if (String(t.type).toUpperCase() === "PUZZLE") {
+      setupPuzzleTask(t, i);
+      return;
+    }
 
-    // NORMAL QUIZ ROUNDS
+    // NORMAL QUIZ MCQ: selection is editable until SUBMIT ANSWER.
     if (String(t.type).toUpperCase() === "QUIZ") {
-      area.querySelectorAll(`[data-q="${i}"]`).forEach(btn => {
+      const optionButtons = area.querySelectorAll(`[data-q="${i}"]`);
+      const submitButton = area.querySelector(`[data-quiz-submit="${i}"]`);
+      optionButtons.forEach(btn => {
         btn.addEventListener("click", () => {
-          send(i, t.taskNo, btn.dataset.answer);
+          if (answered[i]) return;
+          quizSelections[i] = btn.dataset.answer;
+          optionButtons.forEach(option => {
+            option.classList.toggle("selected", option === btn);
+            option.setAttribute("aria-pressed", option === btn ? "true" : "false");
+          });
+          if (submitButton) submitButton.disabled = false;
+          $("feedback").textContent = "Answer selected. You can change it before submitting.";
         });
       });
+      if (submitButton) {
+        submitButton.disabled = true;
+        submitButton.addEventListener("click", () => {
+          if (quizSelections[i] === undefined) {
+            $("feedback").textContent = "Please select one option first.";
+            return;
+          }
+          send(i, t.taskNo, quizSelections[i]);
+        });
+      }
 
     } else {
       const btn = area.querySelector(`[data-submit="${i}"]`);
@@ -458,6 +458,154 @@ function renderTasks(r) {
       }
     }
   });
+}
+
+
+/* =========================
+   IMAGE PUZZLE ROUND
+========================= */
+
+function clearPuzzleStates() {
+  Object.values(puzzleStates).forEach(p => {
+    if (p && p.previewTimer) clearInterval(p.previewTimer);
+  });
+  puzzleStates = {};
+}
+
+function setupPuzzleTask(t, i) {
+  const imageUrl = t.imageUrl || driveImageUrl(t.prompt);
+  const grid = Math.max(3, Math.min(5, Number(t.gridSize) || 4));
+  const previewSec = Math.max(1, Number(t.previewSec) || 10);
+  const preview = document.querySelector(`[data-puzzle-preview="${i}"]`);
+  const board = document.querySelector(`[data-puzzle-board="${i}"]`);
+  const status = document.querySelector(`[data-puzzle-status="${i}"]`);
+  const count = document.querySelector(`[data-puzzle-countdown="${i}"]`);
+  if (!imageUrl || !preview || !board || !status) return;
+
+  const ps = puzzleStates[i] = {
+    tiles: [], selected: null, solved: false, ready: false,
+    grid, imageUrl, board, status, preview, count, taskNo: t.taskNo,
+    previewTimer: null, taskIndex: i
+  };
+
+  const roundStart = Number(state.roundStartedAt || Date.now());
+  const updatePreview = () => {
+    const elapsed = Math.max(0, (Date.now() + serverTimeOffset - roundStart) / 1000);
+    const remaining = Math.max(0, previewSec - elapsed);
+    if (count) count.textContent = String(Math.ceil(remaining));
+    if (remaining <= 0) {
+      if (ps.previewTimer) clearInterval(ps.previewTimer);
+      ps.previewTimer = null;
+      beginPuzzleBoard(i);
+    }
+  };
+  updatePreview();
+  if (!ps.ready && (Date.now() + serverTimeOffset - roundStart) < previewSec * 1000) {
+    ps.previewTimer = setInterval(updatePreview, 200);
+  }
+}
+
+function beginPuzzleBoard(i) {
+  const ps = puzzleStates[i];
+  if (!ps || ps.ready || ps.solved || answered[i]) return;
+  ps.ready = true;
+  ps.preview.classList.add("hidden");
+  ps.board.classList.remove("hidden");
+  ps.status.textContent = "Tap two pieces to swap them, or drag a piece to another position.";
+
+  const image = new Image();
+  image.onload = () => {
+    ps.board.style.aspectRatio = `${image.naturalWidth} / ${image.naturalHeight}`;
+    ps.board.style.setProperty("--puzzle-piece-ratio", `${image.naturalWidth} / ${image.naturalHeight}`);
+    const total = ps.grid * ps.grid;
+    ps.tiles = Array.from({ length: total }, (_, n) => n);
+    for (let n = ps.tiles.length - 1; n > 0; n--) {
+      const j = Math.floor(Math.random() * (n + 1));
+      [ps.tiles[n], ps.tiles[j]] = [ps.tiles[j], ps.tiles[n]];
+    }
+    if (ps.tiles.every((v, n) => v === n)) [ps.tiles[0], ps.tiles[1]] = [ps.tiles[1], ps.tiles[0]];
+    renderPuzzleBoard(i);
+  };
+  image.onerror = () => {
+    ps.status.textContent = "Image could not load. Please contact your teacher.";
+  };
+  image.src = ps.imageUrl;
+}
+
+function renderPuzzleBoard(i) {
+  const ps = puzzleStates[i];
+  if (!ps || !ps.ready) return;
+  const grid = ps.grid;
+  ps.board.style.gridTemplateColumns = `repeat(${grid}, minmax(0, 1fr))`;
+  ps.board.style.gridTemplateRows = `repeat(${grid}, minmax(0, 1fr))`;
+  ps.board.innerHTML = ps.tiles.map((piece, slot) => {
+    const col = piece % grid;
+    const row = Math.floor(piece / grid);
+    const x = grid === 1 ? 0 : col / (grid - 1) * 100;
+    const y = grid === 1 ? 0 : row / (grid - 1) * 100;
+    const correct = piece === slot;
+    return `<button type="button" class="puzzle-piece${correct ? " is-correct" : ""}${ps.selected === slot ? " is-selected" : ""}"
+      data-puzzle-piece="${i}" data-slot="${slot}" draggable="${!correct}" aria-label="Puzzle piece ${slot + 1}"
+      style="background-image:url(&quot;${safe(ps.imageUrl)}&quot;);background-size:${grid * 100}% ${grid * 100}%;background-position:${x}% ${y}%"></button>`;
+  }).join("");
+
+  ps.board.querySelectorAll("[data-puzzle-piece]").forEach(button => {
+    const slot = Number(button.dataset.slot);
+    button.addEventListener("click", () => handlePuzzleTap(i, slot));
+    button.addEventListener("dragstart", event => {
+      if (ps.tiles[slot] === slot || ps.solved) { event.preventDefault(); return; }
+      event.dataTransfer.setData("text/plain", String(slot));
+      event.dataTransfer.effectAllowed = "move";
+    });
+    button.addEventListener("dragover", event => event.preventDefault());
+    button.addEventListener("drop", event => {
+      event.preventDefault();
+      const from = Number(event.dataTransfer.getData("text/plain"));
+      swapPuzzleSlots(i, from, slot);
+    });
+  });
+}
+
+function handlePuzzleTap(i, slot) {
+  const ps = puzzleStates[i];
+  if (!ps || ps.solved || answered[i] || !ps.ready) return;
+  if (ps.tiles[slot] === slot) {
+    ps.status.textContent = "That piece is already in the correct position. Select a misplaced piece.";
+    return;
+  }
+  if (ps.selected === null) {
+    ps.selected = slot;
+    ps.status.textContent = "Now select the position where this piece belongs.";
+    renderPuzzleBoard(i);
+    return;
+  }
+  if (ps.selected === slot) {
+    ps.selected = null;
+    renderPuzzleBoard(i);
+    return;
+  }
+  swapPuzzleSlots(i, ps.selected, slot);
+}
+
+function swapPuzzleSlots(i, from, to) {
+  const ps = puzzleStates[i];
+  if (!ps || ps.solved || answered[i] || from === to || !Number.isInteger(from) || !Number.isInteger(to)) return;
+  if (from < 0 || to < 0 || from >= ps.tiles.length || to >= ps.tiles.length) return;
+  if (ps.tiles[from] === from || ps.tiles[to] === to) {
+    ps.status.textContent = "Correctly placed pieces stay locked. Move two misplaced pieces.";
+    ps.selected = null;
+    renderPuzzleBoard(i);
+    return;
+  }
+  [ps.tiles[from], ps.tiles[to]] = [ps.tiles[to], ps.tiles[from]];
+  ps.selected = null;
+  renderPuzzleBoard(i);
+  if (ps.tiles.every((piece, slot) => piece === slot)) {
+    ps.solved = true;
+    ps.status.textContent = "🎉 Image completed! Saving your full marks…";
+    ps.board.querySelectorAll("button").forEach(button => button.disabled = true);
+    send(i, ps.taskNo, "PUZZLE_COMPLETE");
+  }
 }
 
 
@@ -504,7 +652,7 @@ function taskHTML(t, i, isRiddleRound = false) {
         <h3>${safe(t.prompt)}</h3>
 
         <p class="task-hint">
-          Select one answer. Once selected, it cannot be changed.
+          Select an answer. You can change it before submitting.
         </p>
 
         <div class="answers riddle-answers">
@@ -542,58 +690,29 @@ function taskHTML(t, i, isRiddleRound = false) {
   );
 
 
-  // ROUND 5: DIALOGUE - TYPE MOVIE NAME AND SUBMIT
-  if (currentRoundNo === 5) {
+  // ROUND 5: ADMIN-UPLOADED IMAGE SHUFFLE PUZZLE.
+  if (currentRoundNo === 5 || type === "PUZZLE") {
+    const imageUrl = t.imageUrl || driveImageUrl(t.prompt);
+    const grid = Math.max(3, Math.min(5, Number(t.gridSize) || 4));
+    const previewSec = Math.max(1, Number(t.previewSec) || 10);
     return `
-      <article class="task task-premium dialogue-task">
-
-        <small>
-          ${taskLabel} • GUESS THE BOLLYWOOD MOVIE
-        </small>
-
-        <div class="dialogue-icon" aria-hidden="true">
-          🎬
-        </div>
-
-        <h3 class="dialogue-heading">
-          Which Bollywood movie is this dialogue from?
-        </h3>
-
-        <div class="dialogue-quote">
-          <span class="dialogue-quote-mark">“</span>
-
-          <p>${safe(t.prompt)}</p>
-
-          <span class="dialogue-quote-mark closing">”</span>
-        </div>
-
-        <label
-          class="dialogue-label"
-          for="dialogue-answer-${i}"
-        >
-          ENTER MOVIE NAME
-        </label>
-
-        <input
-          id="dialogue-answer-${i}"
-          class="dialogue-input"
-          data-input="${i}"
-          autocomplete="off"
-          autocapitalize="words"
-          placeholder="Type the Bollywood movie name"
-        >
-
-        <button
-          class="primary-submit"
-          data-submit="${i}"
-        >
-          SUBMIT ANSWER
-        </button>
-
-        <p class="task-hint">
-          Your answer cannot be changed after submission.
-        </p>
-
+      <article class="task task-premium puzzle-task">
+        <small>${taskLabel} • IKON PUZZLE MASTER</small>
+        <h3>Arrange the scattered image</h3>
+        <p class="task-hint">Study the original image, then move the pieces into the correct order before time runs out.</p>
+        ${imageUrl ? `
+          <div class="puzzle-preview" data-puzzle-preview="${i}">
+            <img src="${safe(imageUrl)}" alt="Puzzle preview image" referrerpolicy="no-referrer">
+            <div class="puzzle-preview-count">IMAGE PREVIEW • <strong data-puzzle-countdown="${i}">${previewSec}</strong>s</div>
+          </div>
+          <div class="puzzle-board-wrap">
+            <div class="puzzle-board hidden" data-puzzle-board="${i}" data-grid="${grid}" aria-label="Image puzzle board"></div>
+          </div>
+          <p class="puzzle-status" data-puzzle-status="${i}">Memorise the image. The puzzle will shuffle after the preview.</p>
+          <button type="button" class="primary-submit puzzle-retry hidden" data-puzzle-retry="${i}">RETRY SAVE</button>
+        ` : `
+          <p class="logo-image-error">Puzzle image not found. Ask your teacher to check the Round 5 image filename in the Tasks sheet and shared Drive folder.</p>
+        `}
       </article>`;
   }
 
@@ -610,9 +729,11 @@ function taskHTML(t, i, isRiddleRound = false) {
         <div class="answers">
           ${(t.options || []).map((o, n) => `
             <button
+              type="button"
               class="answer"
               data-q="${i}"
               data-answer="${safe(o)}"
+              aria-pressed="false"
             >
               <span class="answer-letter">
                 ${"ABCD"[n] || n + 1}
@@ -622,6 +743,8 @@ function taskHTML(t, i, isRiddleRound = false) {
             </button>
           `).join("")}
         </div>
+        <button type="button" class="primary-submit" data-quiz-submit="${i}" disabled>SUBMIT ANSWER</button>
+        <p class="task-hint">You can change your selection before submitting.</p>
 
       </article>`;
   }
@@ -731,8 +854,9 @@ async function send(i, taskNo, answer) {
   answered[i] = true;
 
   const buttons = document.querySelectorAll(
-    `[data-q="${i}"], [data-submit="${i}"], ` +
-    `[data-riddle-option="${i}"], [data-riddle-submit="${i}"]`
+    `[data-q="${i}"], [data-submit="${i}"], [data-quiz-submit="${i}"], ` +
+    `[data-riddle-option="${i}"], [data-riddle-submit="${i}"], ` +
+    `[data-puzzle-piece="${i}"], [data-puzzle-retry="${i}"]`
   );
 
   buttons.forEach(b => b.disabled = true);
@@ -757,6 +881,8 @@ async function send(i, taskNo, answer) {
 
       $("feedback").textContent =
         result?.message || "Answer submitted successfully.";
+      const puzzleRetry = document.querySelector(`[data-puzzle-retry="${i}"]`);
+      if (puzzleRetry) puzzleRetry.classList.add("hidden");
 
       if (result?.teamScore !== undefined) {
         $("teamScore").textContent = result.teamScore;
@@ -780,19 +906,22 @@ async function send(i, taskNo, answer) {
 
   answered[i] = false;
 
-  const retryButton = document.querySelector(
-    `[data-riddle-submit="${i}"]`
-  );
+  const retryButton = document.querySelector(`[data-riddle-submit="${i}"]`);
+  if (retryButton && riddleSelections[i] !== undefined) retryButton.disabled = false;
 
-  if (
-    retryButton &&
-    riddleSelections[i] !== undefined
-  ) {
-    retryButton.disabled = false;
+  const quizRetry = document.querySelector(`[data-quiz-submit="${i}"]`);
+  if (quizRetry && quizSelections[i] !== undefined) quizRetry.disabled = false;
+  document.querySelectorAll(`[data-q="${i}"], [data-riddle-option="${i}"]`).forEach(button => button.disabled = false);
+
+  const puzzleRetry = document.querySelector(`[data-puzzle-retry="${i}"]`);
+  if (puzzleRetry && puzzleStates[i]?.solved) {
+    puzzleRetry.classList.remove("hidden");
+    puzzleRetry.disabled = false;
+    puzzleRetry.onclick = () => send(i, puzzleStates[i].taskNo, "PUZZLE_COMPLETE");
   }
 
   $("feedback").textContent =
-    "Submission status could not be confirmed. Please wait and check with your teacher.";
+    "Submission status could not be confirmed. Retry if your answer was not saved.";
 
   console.error(
     "Answer submission status:",
