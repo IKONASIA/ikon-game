@@ -102,3 +102,8 @@ footer{text-align:center;padding:27px 15px;color:#647992;font-size:9px;letter-sp
   .logo-image-frame { min-height: 170px; }
   .memory-display { min-height: 150px; }
 }
+/* Multi-team knockout layout */
+#dynamicScores{grid-template-columns:repeat(auto-fit,minmax(210px,1fr))}
+#dynamicMembers{grid-template-columns:repeat(auto-fit,minmax(280px,1fr))}
+@media(max-width:640px){#dynamicScores,#dynamicMembers{grid-template-columns:1fr}.result-panel{padding:20px}}
+#focusWarning strong{color:#edc66d;font-size:24px}
