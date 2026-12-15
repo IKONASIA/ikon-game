@@ -392,36 +392,77 @@ function render() {
 }
 
 
+
 function announceQuestionDisplayed(r, currentKey) {
   const version = Number(state?.questionVersion || 0);
   const key = `${room}:${version}:${currentKey}`;
+
   if (readySentKey === key || Number(state?.roundStartedAt || 0) > 0) return;
+
   readySentKey = key;
+
   const area = $("tasks");
   const images = area ? Array.from(area.querySelectorAll("img")) : [];
+
   const loaded = images.map(img => {
     if (img.complete) return Promise.resolve();
+
     return new Promise(resolve => {
       img.addEventListener("load", resolve, { once: true });
       img.addEventListener("error", resolve, { once: true });
     });
   });
-  Promise.all(loaded).then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
-    .then(() => api("ackQuestionReady", { room, regNo, playerId, questionVersion: version }))
-    .then(result => {
-      if (result?.retry) {
-        setTimeout(() => api("ackQuestionReady", { room, regNo, playerId, questionVersion: version })
-          .then(next => { if (next?.started && state && Number(state.questionVersion || 0) === version) { state.roundStartedAt = Number(next.roundStartedAt || Date.now()); state.questionReadyAt = state.roundStartedAt; render(); renderTimer(); } })
-          .catch(error => console.warn("Question-ready retry", error)), 1200);
+
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+  async function waitForAllPlayers() {
+    while (
+      state &&
+      Number(state.questionVersion || 0) === version &&
+      !Number(state.roundStartedAt || 0) &&
+      !state.roundOver &&
+      !state.finished
+    ) {
+      try {
+        const result = await api("ackQuestionReady", {
+          room,
+          regNo,
+          playerId,
+          questionVersion: version
+        });
+
+        if (result?.started) {
+          if (
+            state &&
+            Number(state.questionVersion || 0) === version
+          ) {
+            state.roundStartedAt = Number(
+              result.roundStartedAt || Date.now()
+            );
+            state.questionReadyAt = state.roundStartedAt;
+            render();
+            renderTimer();
+          }
+          return;
+        }
+
+        // Waiting response: retry instead of remaining stuck.
+        await sleep(1200);
+
+      } catch (error) {
+        console.warn("Question ready acknowledgement:", error);
+        await sleep(2000);
       }
-      if (result?.started && state && Number(state.questionVersion || 0) === version) {
-        state.roundStartedAt = Number(result.roundStartedAt || Date.now());
-        state.questionReadyAt = state.roundStartedAt;
-        render();
-        renderTimer();
-      }
-    })
-    .catch(error => { readySentKey = ""; console.warn("Question ready acknowledgement", error); });
+    }
+  }
+
+  Promise.all(loaded)
+    .then(() => new Promise(resolve =>
+      requestAnimationFrame(() =>
+        requestAnimationFrame(resolve)
+      )
+    ))
+    .then(waitForAllPlayers);
 }
 
 /* =========================
