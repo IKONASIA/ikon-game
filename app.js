@@ -1,5 +1,5 @@
 
-const API_URL = "https://script.google.com/macros/s/AKfycbzrKQ6DK0R8jjjmkIdptgWwTIkPmBa1IMKwR_Bgzy4Sivw_IA5ojRYIwPJZnI09d--AUw/exec";
+const API_URL = "https://script.google.com/macros/s/AKfycbxx9rCcC8VrDeh5U7F4-04BcZhChOnZRJKA1pin1_ncEzFr0xeCcfhOU5hdqZMLuUSrCg/exec";
 
 const $ = id => document.getElementById(id);
 
@@ -16,7 +16,6 @@ let ticker = null;
 let refreshInFlight = false;
 let readySentKey = "";
 let renderedStartAt = 0;
-let tieCountdownRefreshKey = "";
 
 let answered = {};
 let renderedRound = "";
@@ -24,7 +23,6 @@ let renderedRound = "";
 // Round 4 riddle challenge: one option can be selected, then submitted.
 let riddleSelections = {};
 let quizSelections = {};
-let roundOneDrafts = {};
 let puzzleStates = {};
 
 let playerId = "";
@@ -81,56 +79,74 @@ function safe(v) {
 ========================= */
 
 function api(action, data = {}) {
+  // joinPlayer is idempotent on the server (same RegNo resumes the same row),
+  // so a failed JSONP transport can safely be retried without creating duplicates.
+  const maxAttempts = action === "joinPlayer" ? 3 : 1;
+
   return new Promise((resolve, reject) => {
+    let attempt = 0;
 
-    const cb = "ikon_cb_" + Math.random().toString(36).slice(2);
-    const script = document.createElement("script");
+    const run = () => {
+      attempt++;
+      const cb = "ikon_cb_" + Date.now() + "_" + Math.random().toString(36).slice(2);
+      const script = document.createElement("script");
+      let settled = false;
 
-    const timer = setTimeout(() => {
-      cleanup();
-      reject(Error(
-        "Server response is delayed. Your answer may already be saved."
-      ));
-    }, 40000);
+      const timer = setTimeout(() => {
+        finishError(new Error("Server response timed out. Please retry JOIN once."));
+      }, 40000);
 
-    function cleanup() {
-      clearTimeout(timer);
-      delete window[cb];
-      script.remove();
-    }
+      function cleanup() {
+        clearTimeout(timer);
+        script.onerror = null;
+        delete window[cb];
+        if (script.parentNode) script.parentNode.removeChild(script);
+      }
 
-    window[cb] = r => {
-      cleanup();
+      function finishError(err, retryable = false) {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        if (retryable && attempt < maxAttempts) {
+          setTimeout(run, attempt * 900);
+        } else {
+          reject(err);
+        }
+      }
 
-      if (r?.ok) {
-        resolve(r.data);
-      } else {
-        reject(Error(r?.error || "Request failed"));
+      window[cb] = r => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        if (r && r.ok) resolve(r.data);
+        else reject(Error((r && r.error) || "Request failed"));
+      };
+
+      script.onerror = () => {
+        finishError(
+          new Error("Game server connection failed after " + attempt + " attempt(s). Check the server deployment or network."),
+          action === "joinPlayer"
+        );
+      };
+
+      try {
+        const endpoint = new URL(API_URL);
+        endpoint.search = "";
+        endpoint.hash = "";
+        endpoint.searchParams.set("action", action);
+        endpoint.searchParams.set("callback", cb);
+        endpoint.searchParams.set("payload", JSON.stringify(data));
+        endpoint.searchParams.set("_", String(Date.now()) + "_" + attempt);
+        script.src = endpoint.toString();
+        document.head.appendChild(script);
+      } catch (err) {
+        finishError(err, false);
       }
     };
 
-    script.onerror = () => {
-      cleanup();
-      reject(Error("Could not connect to the game server."));
-    };
-
-    // Build URL from one endpoint only.
-    // This prevents duplicate Apps Script URLs.
-    const endpoint = new URL(API_URL);
-
-    endpoint.search = "";
-    endpoint.hash = "";
-
-    endpoint.searchParams.set("action", action);
-    endpoint.searchParams.set("callback", cb);
-    endpoint.searchParams.set("payload", JSON.stringify(data));
-    endpoint.searchParams.set("_", String(Date.now()));
-
-    script.src = endpoint.toString();
-    document.head.appendChild(script);
+    run();
   });
 }
-
 
 /* =========================
    STUDENT LOGIN
@@ -203,7 +219,7 @@ function startPolling() {
     poller = setTimeout(async () => {
       if (!refreshInFlight) await refresh();
       scheduleNextPoll();
-    }, state && Number(state.currentRound) >= 0 && !Number(state.roundStartedAt || 0) ? 1400 + Math.floor(Math.random() * 500) : 4500 + Math.floor(Math.random() * 2500));
+    }, 4500 + Math.floor(Math.random() * 2500));
   };
   scheduleNextPoll();
   ticker = setInterval(renderTimer, 250);
@@ -216,7 +232,7 @@ async function refresh() {
   try {
     const requestStartedAt = Date.now();
 
-    state = await api("getState", { room, team });
+    state = await api("getState", { room });
 
     const responseReceivedAt = Date.now();
 
@@ -308,21 +324,6 @@ function render() {
   const isTieBreaker =
     state.tieBreaker?.active === true;
 
-  if (isTieBreaker && state.tieBreaker.phase === "COUNTDOWN") {
-    const until = Number(state.tieBreaker.countdownUntil || 0);
-    const left = Math.max(0, Math.ceil((until - (Date.now() + serverTimeOffset)) / 1000));
-    const countdownKey = String(until);
-    if (tieCountdownRefreshKey !== countdownKey) {
-      tieCountdownRefreshKey = countdownKey;
-      setTimeout(() => refresh().catch(() => {}), Math.max(0, until - (Date.now() + serverTimeOffset)) + 180);
-    }
-    $("teamTitle").textContent = "MATCH TIED";
-    $("tasks").innerHTML = `<div class="tie-breaker-countdown"><div class="tie-kicker">BOTH TEAMS ARE LEVEL</div><div class="tie-title">TIE BREAKER ROUND</div><div class="tie-number">${left || 1}</div><div class="tie-caption">GET READY</div></div>`;
-    $("teamTimer").textContent = "WAIT";
-    $("teamProgress").style.width = "0%";
-    return;
-  }
-
   const r = rounds[idx];
 
   if (!r) {
@@ -350,7 +351,6 @@ function render() {
     answered = {};
     riddleSelections = {};
     quizSelections = {};
-    roundOneDrafts = {};
     clearPuzzleStates();
     renderedStartAt = 0;
     renderTasks(r);
@@ -392,88 +392,36 @@ function render() {
 }
 
 
-
 function announceQuestionDisplayed(r, currentKey) {
   const version = Number(state?.questionVersion || 0);
   const key = `${room}:${version}:${currentKey}`;
-
   if (readySentKey === key || Number(state?.roundStartedAt || 0) > 0) return;
-
   readySentKey = key;
-
   const area = $("tasks");
-  // Preload all question images, including CSS background images.
-  const imageUrls = Array.from(new Set(
-    (r.tasks || []).map(t => String(t.imageUrl || t.prompt || "").trim())
-      .filter(v => /^https:\/\//i.test(v))
-  ));
-  const loaded = Promise.all(imageUrls.map(url => new Promise(resolve => {
-    const img = new Image();
-    let settled = false;
-    const finish = () => { if (!settled) { settled = true; clearTimeout(limit); resolve(); } };
-    const limit = setTimeout(finish, 25000);
-    img.onload = finish;
-    img.onerror = finish;
-    img.src = url;
-    if (img.complete) finish();
-  })));
-
-  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-
-  async function waitForAllPlayers() {
-    while (
-      state &&
-      Number(state.questionVersion || 0) === version &&
-      !Number(state.roundStartedAt || 0) &&
-      !state.roundOver &&
-      !state.finished
-    ) {
-      try {
-        const result = await api("ackQuestionReady", {
-          room,
-          regNo,
-          playerId,
-          questionVersion: version
-        });
-
-        if (result?.started) {
-          if (
-            state &&
-            Number(state.questionVersion || 0) === version
-          ) {
-            state.roundStartedAt = Number(
-              result.roundStartedAt || Date.now()
-            );
-            state.questionReadyAt = state.roundStartedAt;
-            render();
-            renderTimer();
-          }
-          return;
-        }
-
-        // Show live readiness count so the teacher can identify a stuck device.
-        if (result && Number.isFinite(Number(result.ready)) && Number.isFinite(Number(result.waiting))) {
-          const total = Number(result.ready) + Number(result.waiting);
-          $("feedback").textContent = `Question loaded. Ready ${result.ready}/${total}. Waiting for other player screens…`;
-        }
-        await sleep(1200);
-
-      } catch (error) {
-        console.warn("Question ready acknowledgement:", error);
-        const message = String(error?.message || error || "Unknown sync error");
-        $("feedback").textContent = "READY SYNC ERROR: " + message + " — retrying…";
-        await sleep(2000);
+  const images = area ? Array.from(area.querySelectorAll("img")) : [];
+  const loaded = images.map(img => {
+    if (img.complete) return Promise.resolve();
+    return new Promise(resolve => {
+      img.addEventListener("load", resolve, { once: true });
+      img.addEventListener("error", resolve, { once: true });
+    });
+  });
+  Promise.all(loaded).then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    .then(() => api("ackQuestionReady", { room, regNo, playerId, questionVersion: version }))
+    .then(result => {
+      if (result?.retry) {
+        setTimeout(() => api("ackQuestionReady", { room, regNo, playerId, questionVersion: version })
+          .then(next => { if (next?.started && state && Number(state.questionVersion || 0) === version) { state.roundStartedAt = Number(next.roundStartedAt || Date.now()); state.questionReadyAt = state.roundStartedAt; render(); renderTimer(); } })
+          .catch(error => console.warn("Question-ready retry", error)), 1200);
       }
-    }
-  }
-
-  loaded
-    .then(() => new Promise(resolve =>
-      requestAnimationFrame(() =>
-        requestAnimationFrame(resolve)
-      )
-    ))
-    .then(waitForAllPlayers);
+      if (result?.started && state && Number(state.questionVersion || 0) === version) {
+        state.roundStartedAt = Number(result.roundStartedAt || Date.now());
+        state.questionReadyAt = state.roundStartedAt;
+        render();
+        renderTimer();
+      }
+    })
+    .catch(error => { readySentKey = ""; console.warn("Question ready acknowledgement", error); });
 }
 
 /* =========================
@@ -527,11 +475,6 @@ function renderTasks(r) {
     .map((t, i) => taskHTML(t, i, isRiddleRound))
     .join("");
 
-  if (Number(r.roundNo) === 1) {
-    area.insertAdjacentHTML("beforeend", `<div class="round-submit-wrap"><button type="button" class="primary-submit round-submit" id="submitRound1">SUBMIT ROUND 1</button><p class="task-hint">You can change every selected answer until you submit the round.</p></div>`);
-    $("submitRound1").addEventListener("click", submitRoundOne);
-  }
-
   playerTasks.forEach((t, i) => {
 
     // ROUND 4 MCQ: students may change selection until final submit.
@@ -565,23 +508,6 @@ function renderTasks(r) {
       return;
     }
 
-    // LOGO ROUND: select one of four options, then submit.
-    if (String(t.type).toUpperCase() === "LOGO") {
-      const optionButtons = area.querySelectorAll(`[data-logo-option="${i}"]`);
-      const submitButton = area.querySelector(`[data-logo-submit="${i}"]`);
-      optionButtons.forEach(btn => btn.addEventListener("click", () => {
-        if (answered[i]) return;
-        quizSelections[i] = btn.dataset.answer;
-        optionButtons.forEach(option => { option.classList.toggle("selected", option === btn); option.setAttribute("aria-pressed", option === btn ? "true" : "false"); });
-        if (submitButton) submitButton.disabled = false;
-      }));
-      if (submitButton) submitButton.addEventListener("click", () => {
-        if (quizSelections[i] === undefined) return;
-        send(i, t.taskNo, quizSelections[i]);
-      });
-      return;
-    }
-
     // ROUND 5: IMAGE SHUFFLE PUZZLE.
     if (String(t.type).toUpperCase() === "PUZZLE") {
       setupPuzzleTask(t, i);
@@ -602,26 +528,17 @@ function renderTasks(r) {
           });
           if (submitButton) submitButton.disabled = false;
           $("feedback").textContent = "Answer selected. You can change it before submitting.";
-          if (Number(state.rounds?.[Number(state.currentRound)]?.roundNo) === 1) {
-            roundOneDrafts[Number(t.taskNo)] = quizSelections[i];
-            api("saveDraft", {room,team,playerName,regNo,playerId,roundNo:1,taskNo:Number(t.taskNo),answer:quizSelections[i]})
-              .catch(err => { $("feedback").textContent = "Selection save delayed. Please keep this page open and try selecting again."; console.warn(err); });
-          }
         });
       });
       if (submitButton) {
         submitButton.disabled = true;
-        if (Number(state.rounds?.[Number(state.currentRound)]?.roundNo) !== 1) {
-          submitButton.addEventListener("click", () => {
-            if (quizSelections[i] === undefined) {
-              $("feedback").textContent = "Please select one option first.";
-              return;
-            }
-            send(i, t.taskNo, quizSelections[i]);
-          });
-        } else {
-          submitButton.classList.add("hidden");
-        }
+        submitButton.addEventListener("click", () => {
+          if (quizSelections[i] === undefined) {
+            $("feedback").textContent = "Please select one option first.";
+            return;
+          }
+          send(i, t.taskNo, quizSelections[i]);
+        });
       }
 
     } else {
@@ -950,21 +867,60 @@ function taskHTML(t, i, isRiddleRound = false) {
   }
 
 
-  // ROUND 2: GUESS THE LOGO — FOUR OPTIONS, NO TEXT INPUT.
+  // LOGO IDENTIFICATION TASK
   if (type === "LOGO") {
-    const imageUrl = t.imageUrl || driveImageUrl(t.prompt);
+const imageUrl = t.imageUrl || driveImageUrl(t.prompt);
+
     return `
       <article class="task task-premium logo-task">
-        <small>${taskLabel} • GUESS THE LOGO • ${Number(t.points)||10} MARKS</small>
-        <h3>Which brand does this logo belong to?</h3>
-        ${imageUrl ? `<div class="logo-image-frame"><img class="guess-logo-image" src="${safe(imageUrl)}" alt="Guess the brand logo" referrerpolicy="no-referrer"></div>` : `<p class="logo-image-error">Logo file not found. Please check the Quiz Sets image filename.</p>`}
-        <p class="task-hint">Tick one correct option. You can change it before submitting.</p>
-        <div class="answers logo-answers">
-          ${(t.options || []).map((o,n)=>`<button type="button" class="answer" data-logo-option="${i}" data-answer="${safe(o)}" aria-pressed="false"><span class="answer-letter">${"ABCD"[n]||n+1}</span><span>${safe(o)}</span></button>`).join("")}
-        </div>
-        <button type="button" class="primary-submit" data-logo-submit="${i}" disabled>SUBMIT ANSWER</button>
+
+        <small>
+          ${taskLabel} • GUESS THE LOGO
+        </small>
+
+        <h3>
+          Which brand does this logo belong to?
+        </h3>
+
+        ${imageUrl
+          ? `
+            <div class="logo-image-frame">
+              <img
+                class="guess-logo-image"
+                src="${safe(imageUrl)}"
+                alt="Guess the brand logo"
+                referrerpolicy="no-referrer"
+                onerror="this.onerror=null;this.parentElement.innerHTML='<p class=logo-image-error>Logo could not load. Please contact your teacher.</p>';"
+              >
+            </div>
+          `
+          : `
+            <p class="logo-image-error">
+              Logo file not found. Please check the Tasks sheet filename.
+            </p>
+          `
+        }
+
+        <p class="task-hint">
+          Look carefully and enter the brand name.
+        </p>
+
+        <input
+          data-input="${i}"
+          autocomplete="off"
+          placeholder="Enter brand / company name"
+        >
+
+        <button
+          class="primary-submit"
+          data-submit="${i}"
+        >
+          SUBMIT ANSWER
+        </button>
+
       </article>`;
   }
+
 
   // OTHER TEXT / SCRAMBLE TASKS
   const hint = type === "SCRAMBLE"
@@ -1001,21 +957,6 @@ function taskHTML(t, i, isRiddleRound = false) {
    SUBMIT ANSWER
 ========================= */
 
-async function submitRoundOne() {
-  const btn = $("submitRound1");
-  if (btn) btn.disabled = true;
-  $("feedback").textContent = "Submitting Round 1 answers…";
-  try {
-    const result = await api("submitRound", {room,team,playerName,regNo,playerId,answers:roundOneDrafts});
-    $("feedback").textContent = `Round 1 submitted. ${Number(result.count||0)} answers recorded.`;
-    document.querySelectorAll("#tasks button").forEach(x => x.disabled = true);
-    await refresh();
-  } catch (e) {
-    if (btn) btn.disabled = false;
-    $("feedback").textContent = e.message || "Round submission failed. Please try again.";
-  }
-}
-
 async function send(i, taskNo, answer) {
   if (answered[i] || state.roundOver) return;
 
@@ -1030,7 +971,7 @@ async function send(i, taskNo, answer) {
   answered[i] = true;
 
   const buttons = document.querySelectorAll(
-    `[data-q="${i}"], [data-submit="${i}"], [data-quiz-submit="${i}"], [data-logo-option="${i}"], [data-logo-submit="${i}"], ` +
+    `[data-q="${i}"], [data-submit="${i}"], [data-quiz-submit="${i}"], ` +
     `[data-riddle-option="${i}"], [data-riddle-submit="${i}"], ` +
     `[data-puzzle-piece="${i}"], [data-puzzle-retry="${i}"]`
   );
@@ -1119,7 +1060,6 @@ function renderTimer() {
 
   const isTieBreaker =
     state.tieBreaker?.active === true;
-  if (isTieBreaker && state.tieBreaker.phase === "COUNTDOWN") { render(); return; }
 
   let duration;
 
@@ -1143,14 +1083,6 @@ function renderTimer() {
 
   const synchronizedNow =
     Date.now() + serverTimeOffset;
-
-  if (synchronizedNow < startedAt) {
-    const seconds = Math.ceil((startedAt - synchronizedNow) / 1000);
-    $("teamTimer").textContent = "00:" + String(seconds).padStart(2, "0");
-    $("teamProgress").style.width = "0%";
-    $("feedback").textContent = "All players ready. Battle starts together…";
-    return;
-  }
 
   const left = startedAt
     ? Math.max(
