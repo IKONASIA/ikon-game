@@ -214,3 +214,14 @@ footer{text-align:center;padding:27px 15px;color:#647992;font-size:9px;letter-sp
 
 /* Prevent answers while all player screens are loading the current question. */
 #tasks.question-waiting { opacity: .78; pointer-events: none; }
+
+/* Requested IKON Brain Battle round flow */
+.round-submit-wrap{margin:22px 0 8px;padding:18px;border:1px solid rgba(237,198,109,.38);border-radius:14px;background:#edc66d0b;text-align:center}
+.round-submit{min-width:min(100%,280px);font-size:15px;min-height:54px}
+.logo-answers{margin:16px 0}
+.logo-answers .answer.selected{border:2px solid var(--gold)!important;background:#fff4d3!important;color:#3e2c08!important}
+.tie-breaker-countdown{min-height:380px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:30px 16px;border:1px solid rgba(237,198,109,.55);border-radius:20px;background:radial-gradient(circle at 50% 25%,#6b4a1b55,transparent 55%),linear-gradient(145deg,#172a43,#091525);box-shadow:0 20px 55px #0005}
+.tie-kicker{font-size:11px;letter-spacing:3px;font-weight:900;color:var(--gold)}
+.tie-title{font:900 clamp(30px,6vw,58px) Manrope;letter-spacing:1px;color:#fff;margin:16px 0;text-shadow:0 5px 25px #edc66d55}
+.tie-number{font:900 clamp(76px,14vw,130px) Manrope;line-height:1;color:var(--gold);text-shadow:0 0 35px #edc66d55}
+.tie-caption{margin-top:14px;color:var(--muted);font-size:12px;letter-spacing:4px;font-weight:900}
