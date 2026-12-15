@@ -451,11 +451,17 @@ function announceQuestionDisplayed(r, currentKey) {
           return;
         }
 
-        // Waiting response: retry instead of remaining stuck.
+        // Show live readiness count so the teacher can identify a stuck device.
+        if (result && Number.isFinite(Number(result.ready)) && Number.isFinite(Number(result.waiting))) {
+          const total = Number(result.ready) + Number(result.waiting);
+          $("feedback").textContent = `Question loaded. Ready ${result.ready}/${total}. Waiting for other player screens…`;
+        }
         await sleep(1200);
 
       } catch (error) {
         console.warn("Question ready acknowledgement:", error);
+        const message = String(error?.message || error || "Unknown sync error");
+        $("feedback").textContent = "READY SYNC ERROR: " + message + " — retrying…";
         await sleep(2000);
       }
     }
