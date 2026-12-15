@@ -232,7 +232,7 @@ async function refresh() {
   try {
     const requestStartedAt = Date.now();
 
-    state = await api("getState", { room });
+    state = await api("getState", { room, team });
 
     const responseReceivedAt = Date.now();
 
