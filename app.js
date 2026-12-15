@@ -16,6 +16,7 @@ let ticker = null;
 let refreshInFlight = false;
 let readySentKey = "";
 let renderedStartAt = 0;
+let tieCountdownRefreshKey = "";
 
 let answered = {};
 let renderedRound = "";
@@ -23,6 +24,7 @@ let renderedRound = "";
 // Round 4 riddle challenge: one option can be selected, then submitted.
 let riddleSelections = {};
 let quizSelections = {};
+let roundOneDrafts = {};
 let puzzleStates = {};
 
 let playerId = "";
@@ -214,7 +216,7 @@ async function refresh() {
   try {
     const requestStartedAt = Date.now();
 
-    state = await api("getState", { room });
+    state = await api("getState", { room, team });
 
     const responseReceivedAt = Date.now();
 
@@ -306,6 +308,21 @@ function render() {
   const isTieBreaker =
     state.tieBreaker?.active === true;
 
+  if (isTieBreaker && state.tieBreaker.phase === "COUNTDOWN") {
+    const until = Number(state.tieBreaker.countdownUntil || 0);
+    const left = Math.max(0, Math.ceil((until - (Date.now() + serverTimeOffset)) / 1000));
+    const countdownKey = String(until);
+    if (tieCountdownRefreshKey !== countdownKey) {
+      tieCountdownRefreshKey = countdownKey;
+      setTimeout(() => refresh().catch(() => {}), Math.max(0, until - (Date.now() + serverTimeOffset)) + 180);
+    }
+    $("teamTitle").textContent = "MATCH TIED";
+    $("tasks").innerHTML = `<div class="tie-breaker-countdown"><div class="tie-kicker">BOTH TEAMS ARE LEVEL</div><div class="tie-title">TIE BREAKER ROUND</div><div class="tie-number">${left || 1}</div><div class="tie-caption">GET READY</div></div>`;
+    $("teamTimer").textContent = "WAIT";
+    $("teamProgress").style.width = "0%";
+    return;
+  }
+
   const r = rounds[idx];
 
   if (!r) {
@@ -333,6 +350,7 @@ function render() {
     answered = {};
     riddleSelections = {};
     quizSelections = {};
+    roundOneDrafts = {};
     clearPuzzleStates();
     renderedStartAt = 0;
     renderTasks(r);
@@ -457,6 +475,11 @@ function renderTasks(r) {
     .map((t, i) => taskHTML(t, i, isRiddleRound))
     .join("");
 
+  if (Number(r.roundNo) === 1) {
+    area.insertAdjacentHTML("beforeend", `<div class="round-submit-wrap"><button type="button" class="primary-submit round-submit" id="submitRound1">SUBMIT ROUND 1</button><p class="task-hint">You can change every selected answer until you submit the round.</p></div>`);
+    $("submitRound1").addEventListener("click", submitRoundOne);
+  }
+
   playerTasks.forEach((t, i) => {
 
     // ROUND 4 MCQ: students may change selection until final submit.
@@ -490,6 +513,23 @@ function renderTasks(r) {
       return;
     }
 
+    // LOGO ROUND: select one of four options, then submit.
+    if (String(t.type).toUpperCase() === "LOGO") {
+      const optionButtons = area.querySelectorAll(`[data-logo-option="${i}"]`);
+      const submitButton = area.querySelector(`[data-logo-submit="${i}"]`);
+      optionButtons.forEach(btn => btn.addEventListener("click", () => {
+        if (answered[i]) return;
+        quizSelections[i] = btn.dataset.answer;
+        optionButtons.forEach(option => { option.classList.toggle("selected", option === btn); option.setAttribute("aria-pressed", option === btn ? "true" : "false"); });
+        if (submitButton) submitButton.disabled = false;
+      }));
+      if (submitButton) submitButton.addEventListener("click", () => {
+        if (quizSelections[i] === undefined) return;
+        send(i, t.taskNo, quizSelections[i]);
+      });
+      return;
+    }
+
     // ROUND 5: IMAGE SHUFFLE PUZZLE.
     if (String(t.type).toUpperCase() === "PUZZLE") {
       setupPuzzleTask(t, i);
@@ -510,17 +550,26 @@ function renderTasks(r) {
           });
           if (submitButton) submitButton.disabled = false;
           $("feedback").textContent = "Answer selected. You can change it before submitting.";
+          if (Number(state.rounds?.[Number(state.currentRound)]?.roundNo) === 1) {
+            roundOneDrafts[Number(t.taskNo)] = quizSelections[i];
+            api("saveDraft", {room,team,playerName,regNo,playerId,roundNo:1,taskNo:Number(t.taskNo),answer:quizSelections[i]})
+              .catch(err => { $("feedback").textContent = "Selection save delayed. Please keep this page open and try selecting again."; console.warn(err); });
+          }
         });
       });
       if (submitButton) {
         submitButton.disabled = true;
-        submitButton.addEventListener("click", () => {
-          if (quizSelections[i] === undefined) {
-            $("feedback").textContent = "Please select one option first.";
-            return;
-          }
-          send(i, t.taskNo, quizSelections[i]);
-        });
+        if (Number(state.rounds?.[Number(state.currentRound)]?.roundNo) !== 1) {
+          submitButton.addEventListener("click", () => {
+            if (quizSelections[i] === undefined) {
+              $("feedback").textContent = "Please select one option first.";
+              return;
+            }
+            send(i, t.taskNo, quizSelections[i]);
+          });
+        } else {
+          submitButton.classList.add("hidden");
+        }
       }
 
     } else {
@@ -849,60 +898,21 @@ function taskHTML(t, i, isRiddleRound = false) {
   }
 
 
-  // LOGO IDENTIFICATION TASK
+  // ROUND 2: GUESS THE LOGO — FOUR OPTIONS, NO TEXT INPUT.
   if (type === "LOGO") {
-const imageUrl = t.imageUrl || driveImageUrl(t.prompt);
-
+    const imageUrl = t.imageUrl || driveImageUrl(t.prompt);
     return `
       <article class="task task-premium logo-task">
-
-        <small>
-          ${taskLabel} • GUESS THE LOGO
-        </small>
-
-        <h3>
-          Which brand does this logo belong to?
-        </h3>
-
-        ${imageUrl
-          ? `
-            <div class="logo-image-frame">
-              <img
-                class="guess-logo-image"
-                src="${safe(imageUrl)}"
-                alt="Guess the brand logo"
-                referrerpolicy="no-referrer"
-                onerror="this.onerror=null;this.parentElement.innerHTML='<p class=logo-image-error>Logo could not load. Please contact your teacher.</p>';"
-              >
-            </div>
-          `
-          : `
-            <p class="logo-image-error">
-              Logo file not found. Please check the Tasks sheet filename.
-            </p>
-          `
-        }
-
-        <p class="task-hint">
-          Look carefully and enter the brand name.
-        </p>
-
-        <input
-          data-input="${i}"
-          autocomplete="off"
-          placeholder="Enter brand / company name"
-        >
-
-        <button
-          class="primary-submit"
-          data-submit="${i}"
-        >
-          SUBMIT ANSWER
-        </button>
-
+        <small>${taskLabel} • GUESS THE LOGO • ${Number(t.points)||10} MARKS</small>
+        <h3>Which brand does this logo belong to?</h3>
+        ${imageUrl ? `<div class="logo-image-frame"><img class="guess-logo-image" src="${safe(imageUrl)}" alt="Guess the brand logo" referrerpolicy="no-referrer"></div>` : `<p class="logo-image-error">Logo file not found. Please check the Quiz Sets image filename.</p>`}
+        <p class="task-hint">Tick one correct option. You can change it before submitting.</p>
+        <div class="answers logo-answers">
+          ${(t.options || []).map((o,n)=>`<button type="button" class="answer" data-logo-option="${i}" data-answer="${safe(o)}" aria-pressed="false"><span class="answer-letter">${"ABCD"[n]||n+1}</span><span>${safe(o)}</span></button>`).join("")}
+        </div>
+        <button type="button" class="primary-submit" data-logo-submit="${i}" disabled>SUBMIT ANSWER</button>
       </article>`;
   }
-
 
   // OTHER TEXT / SCRAMBLE TASKS
   const hint = type === "SCRAMBLE"
@@ -939,6 +949,21 @@ const imageUrl = t.imageUrl || driveImageUrl(t.prompt);
    SUBMIT ANSWER
 ========================= */
 
+async function submitRoundOne() {
+  const btn = $("submitRound1");
+  if (btn) btn.disabled = true;
+  $("feedback").textContent = "Submitting Round 1 answers…";
+  try {
+    const result = await api("submitRound", {room,team,playerName,regNo,playerId,answers:roundOneDrafts});
+    $("feedback").textContent = `Round 1 submitted. ${Number(result.count||0)} answers recorded.`;
+    document.querySelectorAll("#tasks button").forEach(x => x.disabled = true);
+    await refresh();
+  } catch (e) {
+    if (btn) btn.disabled = false;
+    $("feedback").textContent = e.message || "Round submission failed. Please try again.";
+  }
+}
+
 async function send(i, taskNo, answer) {
   if (answered[i] || state.roundOver) return;
 
@@ -953,7 +978,7 @@ async function send(i, taskNo, answer) {
   answered[i] = true;
 
   const buttons = document.querySelectorAll(
-    `[data-q="${i}"], [data-submit="${i}"], [data-quiz-submit="${i}"], ` +
+    `[data-q="${i}"], [data-submit="${i}"], [data-quiz-submit="${i}"], [data-logo-option="${i}"], [data-logo-submit="${i}"], ` +
     `[data-riddle-option="${i}"], [data-riddle-submit="${i}"], ` +
     `[data-puzzle-piece="${i}"], [data-puzzle-retry="${i}"]`
   );
@@ -1042,6 +1067,7 @@ function renderTimer() {
 
   const isTieBreaker =
     state.tieBreaker?.active === true;
+  if (isTieBreaker && state.tieBreaker.phase === "COUNTDOWN") { render(); return; }
 
   let duration;
 
