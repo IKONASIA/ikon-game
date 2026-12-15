@@ -437,21 +437,17 @@ function announceQuestionDisplayed(r, currentKey) {
         });
 
         if (result?.started) {
-          if (state && Number(state.questionVersion || 0) === version) {
-            state.roundStartedAt = Number(result.roundStartedAt || Date.now());
+          if (
+            state &&
+            Number(state.questionVersion || 0) === version
+          ) {
+            state.roundStartedAt = Number(
+              result.roundStartedAt || Date.now()
+            );
             state.questionReadyAt = state.roundStartedAt;
             render();
             renderTimer();
           }
-          return;
-        }
-
-        // The server may have received a start/round transition between polls.
-        // Refresh authoritative state instead of showing a fatal READY SYNC ERROR.
-        if (result?.notReady || result?.stale) {
-          readySentKey = "";
-          await refresh();
-          await sleep(800);
           return;
         }
 
