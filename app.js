@@ -203,7 +203,7 @@ function startPolling() {
     poller = setTimeout(async () => {
       if (!refreshInFlight) await refresh();
       scheduleNextPoll();
-    }, 4500 + Math.floor(Math.random() * 2500));
+    }, state && Number(state.currentRound) >= 0 && !Number(state.roundStartedAt || 0) ? 1400 + Math.floor(Math.random() * 500) : 4500 + Math.floor(Math.random() * 2500));
   };
   scheduleNextPoll();
   ticker = setInterval(renderTimer, 250);
@@ -402,16 +402,21 @@ function announceQuestionDisplayed(r, currentKey) {
   readySentKey = key;
 
   const area = $("tasks");
-  const images = area ? Array.from(area.querySelectorAll("img")) : [];
-
-  const loaded = images.map(img => {
-    if (img.complete) return Promise.resolve();
-
-    return new Promise(resolve => {
-      img.addEventListener("load", resolve, { once: true });
-      img.addEventListener("error", resolve, { once: true });
-    });
-  });
+  // Preload all question images, including CSS background images.
+  const imageUrls = Array.from(new Set(
+    (r.tasks || []).map(t => String(t.imageUrl || t.prompt || "").trim())
+      .filter(v => /^https:\/\//i.test(v))
+  ));
+  const loaded = Promise.all(imageUrls.map(url => new Promise(resolve => {
+    const img = new Image();
+    let settled = false;
+    const finish = () => { if (!settled) { settled = true; clearTimeout(limit); resolve(); } };
+    const limit = setTimeout(finish, 25000);
+    img.onload = finish;
+    img.onerror = finish;
+    img.src = url;
+    if (img.complete) finish();
+  })));
 
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -456,7 +461,7 @@ function announceQuestionDisplayed(r, currentKey) {
     }
   }
 
-  Promise.all(loaded)
+  loaded
     .then(() => new Promise(resolve =>
       requestAnimationFrame(() =>
         requestAnimationFrame(resolve)
@@ -1132,6 +1137,14 @@ function renderTimer() {
 
   const synchronizedNow =
     Date.now() + serverTimeOffset;
+
+  if (synchronizedNow < startedAt) {
+    const seconds = Math.ceil((startedAt - synchronizedNow) / 1000);
+    $("teamTimer").textContent = "00:" + String(seconds).padStart(2, "0");
+    $("teamProgress").style.width = "0%";
+    $("feedback").textContent = "All players ready. Battle starts together…";
+    return;
+  }
 
   const left = startedAt
     ? Math.max(
