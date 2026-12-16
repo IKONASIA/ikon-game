@@ -190,7 +190,7 @@ async function join() {
     $("teamTitle").textContent =
       d.resumed
         ? "Welcome back! Rejoined your current battle."
-        : "You joined successfully. Waiting for all players to join…";
+        : "You joined successfully. Wait for all players, then teacher will start Round 1.";
 
     $("loginMessage").textContent = "";
 
@@ -313,10 +313,10 @@ function render() {
 
   if (idx < 0) {
     $("teamTitle").textContent =
-      "Waiting for all players to join…";
+      "Waiting for teacher to start Round 1…";
 
     $("tasks").innerHTML =
-      "<p class='waiting'>You are in. The battle will start automatically when all players have joined.</p>";
+      "<p class='waiting'>You are in. The teacher will start Round 1 using Control B8 after all active members join.</p>";
 
     return;
   }
