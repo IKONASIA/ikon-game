@@ -1,5 +1,7 @@
 
-const API_URL = "https://script.google.com/macros/s/AKfycbzrKQ6DK0R8jjjmkIdptgWwTIkPmBa1IMKwR_Bgzy4Sivw_IA5ojRYIwPJZnI09d--AUw/exec";
+const API_URL = "https://script.google.com/macros/s/AKfycbxx9rCcC8VrDeh5U7F4-04BcZhChOnZRJKA1pin1_ncEzFr0xeCcfhOU5hdqZMLuUSrCg/exec";
+const EXPECTED_SERVER_BUILD = "IKON-QBANK-DELIVERY-2026-12-17-02";
+
 const $ = id => document.getElementById(id);
 
 let room = "";
@@ -23,6 +25,7 @@ let renderedTaskSignature = "";
 // Round 4 riddle challenge: one option can be selected, then submitted.
 let riddleSelections = {};
 let quizSelections = {};
+let logoSelections = {};
 let puzzleStates = {};
 
 let playerId = "";
@@ -379,6 +382,7 @@ function render() {
       answered = {};
       riddleSelections = {};
       quizSelections = {};
+      logoSelections = {};
       clearPuzzleStates();
       renderedStartAt = 0;
     }
@@ -583,6 +587,31 @@ function renderTasks(r) {
         });
       }
 
+    } else if (String(t.type).toUpperCase() === "LOGO") {
+      const optionButtons = area.querySelectorAll(`[data-logo-option="${i}"]`);
+      const submitButton = area.querySelector(`[data-logo-submit="${i}"]`);
+      optionButtons.forEach(btn => {
+        btn.addEventListener("click", () => {
+          if (answered[i]) return;
+          logoSelections[i] = btn.dataset.answer;
+          optionButtons.forEach(option => {
+            option.classList.toggle("selected", option === btn);
+            option.setAttribute("aria-pressed", option === btn ? "true" : "false");
+          });
+          if (submitButton) submitButton.disabled = false;
+          $("feedback").textContent = "Logo answer selected. Submit when ready.";
+        });
+      });
+      if (submitButton) {
+        submitButton.disabled = true;
+        submitButton.addEventListener("click", () => {
+          if (logoSelections[i] === undefined) {
+            $("feedback").textContent = "Please select one logo option first.";
+            return;
+          }
+          send(i, t.taskNo, logoSelections[i]);
+        });
+      }
     } else {
       const btn = area.querySelector(`[data-submit="${i}"]`);
 
@@ -909,57 +938,34 @@ function taskHTML(t, i, isRiddleRound = false) {
   }
 
 
-  // LOGO IDENTIFICATION TASK
+  // ROUND 2: GUESS THE LOGO — image plus exactly four selectable options.
   if (type === "LOGO") {
-const imageUrl = t.imageUrl || driveImageUrl(t.prompt);
+    const imageUrl = t.imageUrl || driveImageUrl(t.prompt);
+    const options = (t.options || []).filter(x => String(x ?? "").trim() !== "").slice(0, 4);
 
     return `
       <article class="task task-premium logo-task">
-
-        <small>
-          ${taskLabel} • GUESS THE LOGO
-        </small>
-
-        <h3>
-          Which brand does this logo belong to?
-        </h3>
-
-        ${imageUrl
-          ? `
-            <div class="logo-image-frame">
-              <img
-                class="guess-logo-image"
-                src="${safe(imageUrl)}"
-                alt="Guess the brand logo"
-                referrerpolicy="no-referrer"
-                onerror="this.onerror=null;this.parentElement.innerHTML='<p class=logo-image-error>Logo could not load. Please contact your teacher.</p>';"
-              >
-            </div>
-          `
-          : `
-            <p class="logo-image-error">
-              Logo file not found. Please check the Tasks sheet filename.
-            </p>
-          `
-        }
-
-        <p class="task-hint">
-          Look carefully and enter the brand name.
-        </p>
-
-        <input
-          data-input="${i}"
-          autocomplete="off"
-          placeholder="Enter brand / company name"
-        >
-
-        <button
-          class="primary-submit"
-          data-submit="${i}"
-        >
-          SUBMIT ANSWER
-        </button>
-
+        <small>${taskLabel} • GUESS THE LOGO</small>
+        <h3>Which brand does this logo belong to?</h3>
+        ${imageUrl ? `
+          <div class="logo-image-frame">
+            <img class="guess-logo-image" src="${safe(imageUrl)}" alt="Guess the brand logo"
+              referrerpolicy="no-referrer"
+              onerror="this.onerror=null;this.parentElement.innerHTML='<p class=logo-image-error>Logo image could not load. Ask your teacher to check the image file and sharing permission.</p>';">
+          </div>
+        ` : `<p class="logo-image-error">Logo image file is missing. Check the ImageFilename / Prompt cell in Quiz Sets.</p>`}
+        <p class="task-hint">Select one of the four options. You can change your choice before submitting.</p>
+        <div class="answers logo-answers">
+          ${options.map((o, n) => `
+            <button type="button" class="answer logo-option" data-logo-option="${i}"
+              data-answer="${safe(o)}" aria-pressed="false">
+              <span class="answer-letter">${"ABCD"[n]}</span><span>${safe(o)}</span>
+            </button>
+          `).join("")}
+        </div>
+        ${options.length === 4 ? `
+          <button type="button" class="primary-submit" data-logo-submit="${i}" disabled>SUBMIT ANSWER</button>
+        ` : `<p class="logo-image-error">This logo question has ${options.length} options. Add all four options (OptionA–OptionD) in Quiz Sets.</p>`}
       </article>`;
   }
 
@@ -1015,6 +1021,7 @@ async function send(i, taskNo, answer) {
   const buttons = document.querySelectorAll(
     `[data-q="${i}"], [data-submit="${i}"], [data-quiz-submit="${i}"], ` +
     `[data-riddle-option="${i}"], [data-riddle-submit="${i}"], ` +
+    `[data-logo-option="${i}"], [data-logo-submit="${i}"], ` +
     `[data-puzzle-piece="${i}"], [data-puzzle-retry="${i}"]`
   );
 
@@ -1070,7 +1077,9 @@ async function send(i, taskNo, answer) {
 
   const quizRetry = document.querySelector(`[data-quiz-submit="${i}"]`);
   if (quizRetry && quizSelections[i] !== undefined) quizRetry.disabled = false;
-  document.querySelectorAll(`[data-q="${i}"], [data-riddle-option="${i}"]`).forEach(button => button.disabled = false);
+  const logoRetry = document.querySelector(`[data-logo-submit="${i}"]`);
+  if (logoRetry && logoSelections[i] !== undefined) logoRetry.disabled = false;
+  document.querySelectorAll(`[data-q="${i}"], [data-riddle-option="${i}"], [data-logo-option="${i}"]`).forEach(button => button.disabled = false);
 
   const puzzleRetry = document.querySelector(`[data-puzzle-retry="${i}"]`);
   if (puzzleRetry && puzzleStates[i]?.solved) {
