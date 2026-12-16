@@ -5,15 +5,12 @@ let team = "";
 let playerName = "";
 let regNo = "";
 let state = null;
-
 let serverTimeOffset = 0;
-
 let poller = null;
 let ticker = null;
 let refreshInFlight = false;
 let readySentKey = "";
 let renderedStartAt = 0;
-
 let answered = {};
 let renderedRound = "";
 let renderedTaskSignature = "";
