@@ -1,7 +1,5 @@
 
 const API_URL = "https://script.google.com/macros/s/AKfycbzrKQ6DK0R8jjjmkIdptgWwTIkPmBa1IMKwR_Bgzy4Sivw_IA5ojRYIwPJZnI09d--AUw/exec";
-const EXPECTED_SERVER_BUILD = "IKON-QBANK-DELIVERY-2026-12-17-01";
-
 const $ = id => document.getElementById(id);
 
 let room = "";
