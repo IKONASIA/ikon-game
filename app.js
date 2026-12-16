@@ -175,7 +175,7 @@ async function join() {
 
     // Server may return the old ID when resuming an existing entry.
     room = d.room;
-    team = d.team;
+    team = String(d.team || "").trim().toUpperCase();
     playerName = d.playerName;
     playerId = d.playerId || playerId;
 
@@ -367,7 +367,16 @@ function render() {
       renderedStartAt = 0;
     }
     if (!taskList.length) {
-      $("tasks").innerHTML = `<article class="task task-premium"><h3>No tasks found for Round ${Number(r.roundNo || idx + 1)}.</h3><p>Questions are loaded only from the selected team's Quiz Set. Check that Control!B12/B13 points to a SetID having active Quiz Sets rows for RoundNo ${Number(r.roundNo || idx + 1)}.</p></article>`;
+      const area = $("tasks");
+      area.hidden = false;
+      area.style.setProperty("display", "block", "important");
+      area.style.setProperty("visibility", "visible", "important");
+      area.innerHTML = `<article class="task task-premium" style="display:block!important;visibility:visible!important;opacity:1!important">
+        <h3>No tasks received for Round ${Number(r.roundNo || idx + 1)}.</h3>
+        <p>Room: ${safe(room)} · Team: ${safe(team)} · Server team: ${safe(state.requestedTeam || "not supplied")}.</p>
+        <p>Quiz Set ID: ${safe(state.quizSetByTeam?.[team] || "not returned")}. Check Apps Script deployment and the room's saved Quiz Set bank.</p>
+      </article>`;
+      console.error("IKON empty round payload", {room,team,round:r.roundNo,taskCount:r.taskCount,requestedTeam:state.requestedTeam});
     } else {
       try { renderTasks(r); }
       catch (err) {
@@ -484,8 +493,18 @@ function playerQuestionOrder(tasks, roundNo) {
 function renderTasks(r) {
   const area = $("tasks");
   if (!area) throw new Error("Page par #tasks container nahi mila.");
+  area.hidden = false;
+  area.style.setProperty("display", "block", "important");
+  area.style.setProperty("visibility", "visible", "important");
+  area.style.setProperty("opacity", "1", "important");
+  area.style.setProperty("min-height", "80px", "important");
   if (!r || !Array.isArray(r.tasks) || !r.tasks.length) {
-    area.innerHTML = `<article class="task task-premium"><h3>Is round ke questions nahi mile.</h3><p>Quiz Sets sheet me selected SetID aur RoundNo check karein.</p></article>`;
+    area.innerHTML = `<article class="task task-premium" style="display:block!important;visibility:visible!important;opacity:1!important">
+      <h3>Round ${Number(r?.roundNo || state?.currentRound + 1 || 1)} ke questions server se nahi aaye.</h3>
+      <p>Room: ${safe(room)} · Team: ${safe(team)} · Quiz Set: ${safe(state?.quizSetByTeam?.[team] || "not returned")}.</p>
+      <p>Teacher se Apps Script deployment aur GameState room bank check karwayein. Questions sirf Quiz Sets se load honge.</p>
+    </article>`;
+    console.error("IKON question bank missing", {room, team, round:r?.roundNo, taskCount:r?.tasks?.length, requestedTeam:state?.requestedTeam});
     return;
   }
 
@@ -500,6 +519,11 @@ function renderTasks(r) {
   area.innerHTML = playerTasks
     .map((t, i) => taskHTML(t, i, isRiddleRound))
     .join("");
+  area.querySelectorAll(".task").forEach(card => {
+    card.style.setProperty("display", "block", "important");
+    card.style.setProperty("visibility", "visible", "important");
+    card.style.setProperty("opacity", "1", "important");
+  });
 
   playerTasks.forEach((t, i) => {
 
