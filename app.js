@@ -1,30 +1,39 @@
 
-const API_URL = "https://script.google.com/macros/s/AKfycbzrKQ6DK0R8jjjmkIdptgWwTIkPmBa1IMKwR_Bgzy4Sivw_IA5ojRYIwPJZnI09d--AUw/exec";
+const API_URL = "https://script.google.com/macros/s/AKfycbxx9rCcC8VrDeh5U7F4-04BcZhChOnZRJKA1pin1_ncEzFr0xeCcfhOU5hdqZMLuUSrCg/exec";
+const EXPECTED_SERVER_BUILD = "IKON-QBANK-DELIVERY-2026-12-17-04";
+
 const $ = id => document.getElementById(id);
+
 let room = "";
 let team = "";
 let playerName = "";
 let regNo = "";
 let state = null;
+
 let serverTimeOffset = 0;
+
 let poller = null;
 let ticker = null;
 let refreshInFlight = false;
 let readySentKey = "";
 let renderedStartAt = 0;
+
 let answered = {};
 let renderedRound = "";
 let renderedTaskSignature = "";
+
 // Round 4 riddle challenge: one option can be selected, then submitted.
 let riddleSelections = {};
 let quizSelections = {};
 let logoSelections = {};
 let puzzleStates = {};
+
 let playerId = "";
 let heartbeatTimer = null;
 let focusViolationTimer = null;
 let violationOverlay = null;
 let terminatedLocally = false;
+
 function getOrCreatePlayerId(regNo) {
   const key = "ikonBrainBattlePlayerId_" + regNo;
   let id = localStorage.getItem(key);
