@@ -14,7 +14,6 @@ let renderedStartAt = 0;
 let answered = {};
 let renderedRound = "";
 let renderedTaskSignature = "";
-
 // Round 4 riddle challenge: one option can be selected, then submitted.
 let riddleSelections = {};
 let quizSelections = {};
