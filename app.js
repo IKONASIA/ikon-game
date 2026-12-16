@@ -165,20 +165,20 @@ async function join() {
     playerId = getOrCreatePlayerId(regNo);
 
     $("joinBtn").disabled = true;
-    $("loginMessage").textContent = "Joining new battle…";
+    $("loginMessage").textContent = "Joining current battle…";
 
     const d = await api("joinPlayer", {
       regNo: regNo,
       playerId: playerId
     });
 
-    // Keep the server-confirmed player ID for this registration.
+    // Server may return the old ID when resuming an existing entry.
     room = d.room;
     team = d.team;
     playerName = d.playerName;
     playerId = d.playerId || playerId;
 
-    // Save the server-confirmed player ID for the next login.
+    // Save the server-confirmed ID for the next login.
     localStorage.setItem(
       "ikonBrainBattlePlayerId_" + regNo,
       playerId
@@ -188,7 +188,9 @@ async function join() {
       "🏁 " + (d.teamName || ("TEAM " + team)) + " • " + playerName;
 
     $("teamTitle").textContent =
-      "You joined successfully. Waiting for all players to join…";
+      d.resumed
+        ? "Welcome back! Rejoined your current battle."
+        : "You joined successfully. Waiting for all players to join…";
 
     $("loginMessage").textContent = "";
 
@@ -314,7 +316,7 @@ function render() {
       "Waiting for all players to join…";
 
     $("tasks").innerHTML =
-      "<p class='waiting'>You are in. Round 1 will start automatically when all players from both teams have joined.</p>";
+      "<p class='waiting'>You are in. The battle will start automatically when all players have joined.</p>";
 
     return;
   }
