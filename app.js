@@ -19,6 +19,7 @@ let renderedStartAt = 0;
 
 let answered = {};
 let renderedRound = "";
+let renderedTaskSignature = "";
 
 // Round 4 riddle challenge: one option can be selected, then submitted.
 let riddleSelections = {};
@@ -327,8 +328,8 @@ function render() {
   const r = rounds[idx];
 
   if (!r) {
-    $("teamTitle").textContent =
-      "Waiting for next question…";
+    $("teamTitle").textContent = "Round data is not available";
+    $("tasks").innerHTML = `<article class="task task-premium"><h3>Round ${idx + 1} data could not be loaded.</h3><p>Please ask the teacher to verify this team's Quiz Set ID in Control!B12/B13 and the matching RoundNo rows in Quiz Sets.</p></article>`;
     return;
   }
 
@@ -345,23 +346,43 @@ function render() {
   }
 
   const currentKey = getRoundKey();
+  const taskList = Array.isArray(r.tasks) ? r.tasks : [];
+  // Include task content in the key. This forces a re-render if the server
+  // delivers the round header first and the actual Quiz Sets data afterwards.
+  const taskSignature = JSON.stringify(taskList.map(t => ({
+    taskNo: t.taskNo, type: t.type, prompt: t.prompt, imageUrl: t.imageUrl,
+    options: t.options, gridSize: t.gridSize, previewSec: t.previewSec
+  })));
+  const shouldRenderTasks = renderedRound !== currentKey || renderedTaskSignature !== taskSignature;
 
-  if (renderedRound !== currentKey) {
+  if (shouldRenderTasks) {
+    const newRound = renderedRound !== currentKey;
     renderedRound = currentKey;
-    answered = {};
-    riddleSelections = {};
-    quizSelections = {};
-    clearPuzzleStates();
-    renderedStartAt = 0;
-    renderTasks(r);
-    announceQuestionDisplayed(r, currentKey);
+    renderedTaskSignature = taskSignature;
+    if (newRound) {
+      answered = {};
+      riddleSelections = {};
+      quizSelections = {};
+      clearPuzzleStates();
+      renderedStartAt = 0;
+    }
+    if (!taskList.length) {
+      $("tasks").innerHTML = `<article class="task task-premium"><h3>No tasks found for Round ${Number(r.roundNo || idx + 1)}.</h3><p>Questions are loaded only from the selected team's Quiz Set. Check that Control!B12/B13 points to a SetID having active Quiz Sets rows for RoundNo ${Number(r.roundNo || idx + 1)}.</p></article>`;
+    } else {
+      try { renderTasks(r); }
+      catch (err) {
+        console.error("Task rendering failed", err);
+        $("tasks").innerHTML = `<article class="task task-premium"><h3>Question display error</h3><p>${safe(err.message || err)}</p></article>`;
+      }
+    }
+    if (taskList.length) announceQuestionDisplayed(r, currentKey);
   }
 
   const liveStartAt = Number(state.roundStartedAt || 0);
   if (liveStartAt > 0 && renderedStartAt !== liveStartAt) {
     renderedStartAt = liveStartAt;
     clearPuzzleStates();
-    renderTasks(r);
+    if (taskList.length) renderTasks(r);
   }
 
   const questionArea = $("tasks");
@@ -462,6 +483,11 @@ function playerQuestionOrder(tasks, roundNo) {
 
 function renderTasks(r) {
   const area = $("tasks");
+  if (!area) throw new Error("Page par #tasks container nahi mila.");
+  if (!r || !Array.isArray(r.tasks) || !r.tasks.length) {
+    area.innerHTML = `<article class="task task-premium"><h3>Is round ke questions nahi mile.</h3><p>Quiz Sets sheet me selected SetID aur RoundNo check karein.</p></article>`;
+    return;
+  }
 
   const isRiddleRound =
     Number(r.roundNo) === 4 ||
