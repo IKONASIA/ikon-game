@@ -1,6 +1,6 @@
 
 const API_URL = "https://script.google.com/macros/s/AKfycbxx9rCcC8VrDeh5U7F4-04BcZhChOnZRJKA1pin1_ncEzFr0xeCcfhOU5hdqZMLuUSrCg/exec";
-const EXPECTED_SERVER_BUILD = "IKON-QBANK-DELIVERY-2026-12-17-02";
+const EXPECTED_SERVER_BUILD = "IKON-QBANK-DELIVERY-2026-12-17-03";
 
 const $ = id => document.getElementById(id);
 
@@ -899,7 +899,7 @@ function taskHTML(t, i, isRiddleRound = false) {
           <p class="puzzle-status" data-puzzle-status="${i}">Memorise the image. The puzzle will shuffle after the preview.</p>
           <button type="button" class="primary-submit puzzle-retry hidden" data-puzzle-retry="${i}">RETRY SAVE</button>
         ` : `
-          <p class="logo-image-error">Puzzle image not found. Ask your teacher to check the Round 5 image filename in the Tasks sheet and shared Drive folder.</p>
+          <p class="logo-image-error">Puzzle image not found. Ask your teacher to check the Round 5 ImageFilename / Prompt in the selected Quiz Set and shared Drive folder.</p>
         `}
       </article>`;
   }
