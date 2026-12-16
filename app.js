@@ -1,31 +1,24 @@
 
 const API_URL = "https://script.google.com/macros/s/AKfycbxx9rCcC8VrDeh5U7F4-04BcZhChOnZRJKA1pin1_ncEzFr0xeCcfhOU5hdqZMLuUSrCg/exec";
-
 const $ = id => document.getElementById(id);
-
 let room = "";
 let team = "";
 let playerName = "";
 let regNo = "";
 let state = null;
-
 let serverTimeOffset = 0;
-
 let poller = null;
 let ticker = null;
 let refreshInFlight = false;
 let readySentKey = "";
 let renderedStartAt = 0;
-
 let answered = {};
 let renderedRound = "";
 let renderedTaskSignature = "";
-
 // Round 4 riddle challenge: one option can be selected, then submitted.
 let riddleSelections = {};
 let quizSelections = {};
 let puzzleStates = {};
-
 let playerId = "";
 let heartbeatTimer = null;
 let focusViolationTimer = null;
