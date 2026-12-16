@@ -1,8 +1,5 @@
-
 const API_URL = "https://script.google.com/macros/s/AKfycbxx9rCcC8VrDeh5U7F4-04BcZhChOnZRJKA1pin1_ncEzFr0xeCcfhOU5hdqZMLuUSrCg/exec";
-
 const $ = id => document.getElementById(id);
-
 let room = "";
 let team = "";
 let playerName = "";
