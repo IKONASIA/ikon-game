@@ -230,15 +230,6 @@ async function refresh() {
 
     state = await api("getState", { room, team, regNo, playerId });
 
-    // Prevent an older Apps Script deployment from silently serving metadata-only
-    // rounds (tasks: []). The page reports a precise deployment mismatch instead.
-    if (state.serverBuild !== EXPECTED_SERVER_BUILD) {
-      const actual = state.serverBuild || "OLD / UNVERSIONED SERVER";
-      const message = "Wrong Apps Script deployment. Website expects " + EXPECTED_SERVER_BUILD + " but received " + actual + ". Deploy the matching Code.gs as a New version and update API_URL to that deployment's /exec URL.";
-      $("connection").textContent = "● Server version mismatch";
-      $("tasks").innerHTML = `<article class="task task-premium"><h3>Server update not connected</h3><p>${safe(message)}</p></article>`;
-      return;
-    }
     const visibleRound = state.rounds?.[Number(state.currentRound ?? -1)];
     if (Number(state.currentRound) >= 0 && (!visibleRound || !Array.isArray(visibleRound.tasks) || !visibleRound.tasks.length)) {
       const message = "Server returned no questions for Team " + (state.resolvedTeam || team) + ", Round " + (Number(state.currentRound) + 1) + ". Counts: " + JSON.stringify(state.questionCounts || []);
