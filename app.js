@@ -1249,8 +1249,21 @@ function renderTimer() {
     $("teamProgress").style.width = "0%";
     return;
   }
-  if (Number(activeRound?.roundNo) === 5 && Number(state.roundPreviewStartedAt || 0) > 0 && synchronizedNow < startedAt) {
-    $("teamTimer").textContent = "PREVIEW";
+  if (Number(activeRound?.roundNo) === 5 && Number(state.roundPreviewStartedAt || 0) > 0) {
+    const previewStartedAt = Number(state.roundPreviewStartedAt || 0);
+    if (synchronizedNow < previewStartedAt) {
+      $("teamTimer").textContent = "READY";
+      $("teamProgress").style.width = "0%";
+      return;
+    }
+    if (synchronizedNow < startedAt) {
+      $("teamTimer").textContent = "PREVIEW";
+      $("teamProgress").style.width = "0%";
+      return;
+    }
+  } else if (synchronizedNow < startedAt) {
+    // The question is already visible; wait for the common server start time.
+    $("teamTimer").textContent = "READY";
     $("teamProgress").style.width = "0%";
     return;
   }
