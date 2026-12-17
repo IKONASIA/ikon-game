@@ -638,6 +638,18 @@ function renderTasks(r) {
       return;
     }
 
+    // TIE BREAKER: immediate one-tap submit, no manual submit control.
+    if (state?.tieBreaker?.active && String(t.type).toUpperCase() === "QUIZ") {
+      const options = area.querySelectorAll(`[data-tiebreak-option="${i}"]`);
+      options.forEach(btn => btn.addEventListener("click", () => {
+        if (answered[i]) return;
+        options.forEach(x => x.disabled = true);
+        btn.classList.add("selected");
+        send(i, t.taskNo, btn.dataset.answer);
+      }));
+      return;
+    }
+
     // NORMAL QUIZ MCQ: selection is editable until SUBMIT ANSWER.
     if (String(t.type).toUpperCase() === "QUIZ") {
       const optionButtons = area.querySelectorAll(`[data-q="${i}"]`);
@@ -990,6 +1002,22 @@ function taskHTML(t, i, isRiddleRound = false) {
   }
 
 
+  // TIE BREAKER: one tap submits immediately; there is intentionally no submit button.
+  if (state?.tieBreaker?.active && type === "QUIZ") {
+    return `
+      <article class="task task-premium tie-breaker-task">
+        <small>⚡ SUDDEN DEATH • FIRST CORRECT ANSWER WINS</small>
+        <h3>${safe(t.prompt)}</h3>
+        <div class="answers">
+          ${(t.options || []).map((o, n) => `
+            <button type="button" class="answer" data-tiebreak-option="${i}" data-answer="${safe(o)}">
+              <span class="answer-letter">${"ABCD"[n] || n + 1}</span><span>${safe(o)}</span>
+            </button>`).join("")}
+        </div>
+        <p class="task-hint">Tap one option once. Your answer will be submitted immediately.</p>
+      </article>`;
+  }
+
   // NORMAL MULTIPLE-CHOICE QUIZ
   if (type === "QUIZ") {
     return `
@@ -1101,8 +1129,9 @@ async function send(i, taskNo, answer) {
     return;
   }
 
-  // Save the exact final selection before submitting the scored answer.
-  await queueDraftSave(taskNo, answer, true);
+  // Normal-round answers are draft-saved first. Tie-breaker taps are submitted
+  // directly so the first correct response reaches the server without delay.
+  if (!state?.tieBreaker?.active) await queueDraftSave(taskNo, answer, true);
   answered[i] = true;
 
   const buttons = document.querySelectorAll(
