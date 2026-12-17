@@ -268,15 +268,18 @@ async function refresh() {
 function startHeartbeat(){
   if(heartbeatTimer) clearInterval(heartbeatTimer);
   const beat=()=>{if(!room||!regNo||!playerId||terminatedLocally)return;api("heartbeat",{room,regNo,playerId}).catch(e=>console.warn("heartbeat",e));};
-  beat(); heartbeatTimer=setInterval(beat,30000);
+  beat(); heartbeatTimer=setInterval(beat,5000);
 }
 function showViolationWarning(){
   if(terminatedLocally||!room||focusViolationTimer||!state||Number(state.currentRound)<0||state.finished)return;
   const overlay=document.createElement("div");overlay.id="focusWarning";overlay.style.cssText="position:fixed;inset:0;z-index:99999;background:#06101eeF;display:grid;place-items:center;padding:24px;color:#fff;text-align:center;font-family:Arial";
-  overlay.innerHTML=`<div style="max-width:440px;background:#14243a;border:1px solid #edc66d;border-radius:18px;padding:28px"><h2 style="color:#edc66d">⚠ Return to the Battle!</h2><p>Tab/app switch detected. Return within <strong id="focusCount">5</strong> seconds or your player session will be terminated.</p></div>`;document.body.appendChild(overlay);violationOverlay=overlay;
-  let left=5;const tick=()=>{const el=$("focusCount");if(el)el.textContent=left;if(left<=0){clearInterval(focusViolationTimer);focusViolationTimer=null;api("terminatePlayer",{room,regNo,playerId}).finally(()=>{terminatedLocally=true;screen("home");$("loginMessage").textContent="Your session was terminated for leaving the battle. Contact your teacher.";});return;}left--;};tick();focusViolationTimer=setInterval(tick,1000);
+  overlay.innerHTML=`<div style="max-width:440px;background:#14243a;border:1px solid #edc66d;border-radius:18px;padding:28px"><h2 style="color:#edc66d">⚠ Return to the Battle!</h2><p>Tab/app switch detected. Return to the battle. Your session and saved progress will remain available.</p></div>`;document.body.appendChild(overlay);violationOverlay=overlay;
+  const el=$("focusCount"); if(el) el.textContent=""; 
+  // Temporary focus loss is not a termination event. The player can return
+  // to the same session; server-side reconnect handling remains authoritative.
+  focusViolationTimer=setTimeout(()=>{focusViolationTimer=null;},60000);
 }
-function cancelViolationWarning(){if(focusViolationTimer){clearInterval(focusViolationTimer);focusViolationTimer=null;}if(violationOverlay){violationOverlay.remove();violationOverlay=null;}}
+function cancelViolationWarning(){if(focusViolationTimer){clearTimeout(focusViolationTimer);clearInterval(focusViolationTimer);focusViolationTimer=null;}if(violationOverlay){violationOverlay.remove();violationOverlay=null;}}
 document.addEventListener("visibilitychange",()=>{if(document.hidden)showViolationWarning();else cancelViolationWarning();});
 window.addEventListener("blur",()=>{if(!document.hidden)showViolationWarning();});
 window.addEventListener("focus",()=>{if(!document.hidden)cancelViolationWarning();});
@@ -328,6 +331,12 @@ function render() {
     state.tieBreaker?.active === true;
 
   const r = rounds[idx];
+
+  if (isTieBreaker && state.tieBreaker?.phase === "COUNTDOWN") {
+    $("teamTitle").textContent = "⚡ TIE BREAKER LOADING";
+    $("tasks").innerHTML = "<article class='task task-premium'><h2>⚡ Tie Breaker Loading</h2><p>Both teams will receive the same question. Please wait…</p></article>";
+    return;
+  }
 
   if (!r) {
     $("teamTitle").textContent = "Round data is not available";
