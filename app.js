@@ -1,4 +1,4 @@
-const IKON_CLIENT_BUILD = "IKON-BB-25P-LOWLOAD-B2-GATED-2026-12-18-02";
+const IKON_CLIENT_BUILD = "IKON-BB-25P-ROUND-SCORE-2026-12-19-01";
 const API_URL = "https://script.google.com/macros/s/AKfycbzrKQ6DK0R8jjjmkIdptgWwTIkPmBa1IMKwR_Bgzy4Sivw_IA5ojRYIwPJZnI09d--AUw/exec";
 const $ = id => document.getElementById(id);
 let room = "";
@@ -1219,8 +1219,16 @@ function showFinal() {
   const buildMemberRows = c => {
     const list = individual[c] || [];
     if (!list.length) return '<div class="empty-members">No joined member records found.</div>';
-    const rows = list.map(m => '<tr><td><span class="rank-pill">' + (Number(m.rank) === 1 ? '🥇' : '#' + Number(m.rank)) + '</span></td><td><strong>' + safe(m.name) + '</strong></td><td>' + safe(m.regNo) + '</td><td>' + Number(m.attempts || 0) + '</td><td><strong class="member-points">' + Number(m.score || 0) + '</strong></td></tr>').join("");
-    return '<div class="member-table-wrap"><table class="member-table"><thead><tr><th>RANK</th><th>TEAM MEMBER</th><th>REG. NO.</th><th>ATTEMPTS</th><th>SCORE</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+    const rows = list.map(m => {
+      const rounds = m.roundScores || {};
+      return '<tr><td><span class="rank-pill">' + (Number(m.rank) === 1 ? '🥇' : '#' + Number(m.rank)) + '</span></td>' +
+        '<td><strong>' + safe(m.name) + '</strong></td><td>' + safe(m.regNo) + '</td>' +
+        '<td>' + Number(rounds[1] || 0) + '</td><td>' + Number(rounds[2] || 0) + '</td>' +
+        '<td>' + Number(rounds[3] || 0) + '</td><td>' + Number(rounds[4] || 0) + '</td>' +
+        '<td>' + Number(rounds[5] || 0) + '</td><td>' + Number(m.attempts || 0) + '</td>' +
+        '<td><strong class="member-points">' + Number(m.score || 0) + '</strong></td></tr>';
+    }).join("");
+    return '<div class="member-table-wrap"><table class="member-table"><thead><tr><th>RANK</th><th>TEAM MEMBER</th><th>REG. NO.</th><th>ROUND 1</th><th>ROUND 2</th><th>ROUND 3</th><th>ROUND 4</th><th>ROUND 5</th><th>ATTEMPTS</th><th>TOTAL</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
   };
   const dynamicMembers = $("dynamicMembers");
   if (dynamicMembers) {
