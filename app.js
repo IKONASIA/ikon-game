@@ -1179,12 +1179,11 @@ function showFinal() {
   const scores = state.scores || {};
   const individual = state.individualScores || {};
   const storedWinner = state.winner || state.tieBreaker?.winner || "";
-  const scoreA = Number(scores[codes[0]] || 0);
-  const scoreB = Number(scores[codes[1]] || 0);
-  // Never display a stale/tie-breaker winner when the final totals differ.
-  const winner = codes.length >= 2 && scoreA !== scoreB
-    ? (scoreA > scoreB ? codes[0] : codes[1])
-    : storedWinner;
+  const totals = codes.map(c=>Number(scores[c]||0));
+  const maxScore = totals.length ? Math.max(...totals) : 0;
+  const leaders = codes.filter(c=>Number(scores[c]||0)===maxScore);
+  // A stored tie-break winner is used only when the overall top score is tied.
+  const winner = leaders.length===1 ? leaders[0] : (leaders.length>1 && leaders.includes(storedWinner) ? storedWinner : "");
   const all = codes.flatMap(c => individual[c] || [])
     .sort((a, b) => Number(b.score || 0) - Number(a.score || 0));
   const root = $("result");
