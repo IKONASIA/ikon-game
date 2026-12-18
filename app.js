@@ -1,3 +1,4 @@
+const IKON_CLIENT_BUILD = "IKON-BB-25P-LOWLOAD-2026-12-18-01";
 const API_URL = "https://script.google.com/macros/s/AKfycbzrKQ6DK0R8jjjmkIdptgWwTIkPmBa1IMKwR_Bgzy4Sivw_IA5ojRYIwPJZnI09d--AUw/exec";
 const $ = id => document.getElementById(id);
 let room = "";
@@ -19,72 +20,13 @@ let riddleSelections = {};
 let quizSelections = {};
 let logoSelections = {};
 let puzzleStates = {};
-// Every selected/typed answer is persisted as a server draft immediately.
-// Per-question promise chains prevent older network requests overwriting newer choices.
-let draftSaveChains = {};
-let draftSaveTimers = {};
-let draftLatest = {};
-let expiryFlushKey = "";
-
-function draftKey(taskNo) {
-  return [room, team, Number(state?.currentRound ?? -1), Number(taskNo)].join("|");
-}
-
-function queueDraftSave(taskNo, answer, immediate = true) {
-  const value = String(answer ?? "").trim();
-  if (!value || !state || state.roundOver || state.finished || !Number(state.roundStartedAt)) return Promise.resolve(false);
-  const idx = Number(state.currentRound);
-  const round = state.rounds?.[idx];
-  if (!round) return Promise.resolve(false);
-  const key = draftKey(taskNo);
-  const item = {
-    room, team, regNo, playerId,
-    roundNo: Number(round.roundNo),
-    taskNo: Number(taskNo),
-    answer: value,
-    selectedAt: Date.now() + serverTimeOffset
-  };
-  draftLatest[key] = item;
-  if (draftSaveTimers[key]) clearTimeout(draftSaveTimers[key]);
-  if (!immediate) {
-    draftSaveTimers[key] = setTimeout(() => {
-      delete draftSaveTimers[key];
-      persistDraft(key);
-    }, 300);
-    return Promise.resolve(true);
-  }
-  return persistDraft(key);
-}
-
-function persistDraft(key) {
-  const item = draftLatest[key];
-  if (!item) return Promise.resolve(false);
-  const previous = draftSaveChains[key] || Promise.resolve();
-  const next = previous.catch(() => false).then(() => api("saveDraft", item));
-  draftSaveChains[key] = next;
-  return next.then(() => true).catch(error => {
-    console.warn("Answer draft save failed", error);
-    return false;
-  });
-}
-
-async function flushDraftSaves() {
-  const keys = Object.keys(draftLatest);
-  keys.forEach(key => {
-    if (draftSaveTimers[key]) {
-      clearTimeout(draftSaveTimers[key]);
-      delete draftSaveTimers[key];
-      persistDraft(key);
-    }
-  });
-  await Promise.all(keys.map(key => (draftSaveChains[key] || Promise.resolve()).catch(() => false)));
-}
 
 let playerId = "";
 let heartbeatTimer = null;
 let focusViolationTimer = null;
 let violationOverlay = null;
 let terminatedLocally = false;
+console.info("IKON Brain Battle client build:", IKON_CLIENT_BUILD);
 
 function getOrCreatePlayerId(regNo) {
   const key = "ikonBrainBattlePlayerId_" + regNo;
@@ -136,7 +78,7 @@ function safe(v) {
 function api(action, data = {}) {
   // joinPlayer is idempotent on the server (same RegNo resumes the same row),
   // so a failed JSONP transport can safely be retried without creating duplicates.
-  const maxAttempts = action === "joinPlayer" ? 3 : 1;
+  const maxAttempts = action === "joinPlayer" ? 5 : 1;
 
   return new Promise((resolve, reject) => {
     let attempt = 0;
@@ -148,8 +90,8 @@ function api(action, data = {}) {
       let settled = false;
 
       const timer = setTimeout(() => {
-        finishError(new Error("Server response timed out. Please retry JOIN once."));
-      }, 40000);
+        finishError(new Error("Server is busy. Your saved answer/session is retained; retry will not add duplicate marks."), action === "joinPlayer");
+      }, 65000);
 
       function cleanup() {
         clearTimeout(timer);
@@ -251,7 +193,8 @@ async function join() {
 
     terminatedLocally = false;
     screen("team");
-    startPolling();
+    // Stagger first state reads across clients to avoid a login-time request burst.
+    setTimeout(() => { if (room && playerId) startPolling(); }, Math.floor(Math.random() * 2500));
     startHeartbeat();
 
   } catch (e) {
@@ -274,7 +217,7 @@ function startPolling() {
     poller = setTimeout(async () => {
       if (!refreshInFlight) await refresh();
       scheduleNextPoll();
-    }, 4500 + Math.floor(Math.random() * 2500));
+    }, 10000 + Math.floor(Math.random() * 4000));
   };
   scheduleNextPoll();
   ticker = setInterval(renderTimer, 250);
@@ -287,7 +230,6 @@ async function refresh() {
   try {
     const requestStartedAt = Date.now();
 
-    await flushDraftSaves();
     state = await api("getState", { room, team, regNo, playerId });
 
     const visibleRound = state.rounds?.[Number(state.currentRound ?? -1)];
@@ -317,8 +259,10 @@ async function refresh() {
 
   } catch (e) {
     $("connection").textContent = "● Server error";
-    if ($("tasks")) $("tasks").innerHTML = `<article class="task task-premium"><h3>Question server error</h3><p>${safe(e.message || e)}</p></article>`;
-    console.warn(e);
+    // Preserve the live question and all local selections during transient
+    // Apps Script lock contention/network errors. The next poll will recover.
+    if ($("feedback")) $("feedback").textContent = "Connection delayed — your current question and selections are kept. Reconnecting automatically…";
+    console.warn("Transient state poll failure:", e);
   } finally {
     refreshInFlight = false;
   }
@@ -329,39 +273,22 @@ async function refresh() {
 function startHeartbeat(){
   if(heartbeatTimer) clearInterval(heartbeatTimer);
   const beat=()=>{if(!room||!regNo||!playerId||terminatedLocally)return;api("heartbeat",{room,regNo,playerId}).catch(e=>console.warn("heartbeat",e));};
-  beat(); heartbeatTimer=setInterval(beat,5000);
+  beat(); heartbeatTimer=setInterval(beat,60000);
 }
 function showViolationWarning(){
-  // One violation ends only this player's session. It never ends the room,
-  // changes team scores, or declares a match result.
-  if(terminatedLocally||!room||!regNo||!playerId||!state||Number(state.currentRound)<0||state.finished)return;
-  terminatedLocally=true; // guard blur + visibilitychange firing together
-  if(poller) clearTimeout(poller);
-  if(ticker) clearInterval(ticker);
-  if(heartbeatTimer) clearInterval(heartbeatTimer);
-  if(focusViolationTimer){clearTimeout(focusViolationTimer);focusViolationTimer=null;}
-
-  const overlay=document.createElement("div");
-  overlay.id="focusViolationTerminated";
-  overlay.style.cssText="position:fixed;inset:0;z-index:999999;background:#06101e;display:grid;place-items:center;padding:24px;color:#fff;text-align:center;font-family:Arial";
-  overlay.innerHTML=`<div style="max-width:480px;background:#14243a;border:1px solid #ef6464;border-radius:18px;padding:30px"><h2 style="color:#ff7777">⛔ GAME TERMINATED</h2><p>Tab switch / app change detected. Your player session has been terminated.</p><p>Your team members can continue the battle. This violation will not declare the match result.</p><p style="color:#b9c7d8">Please contact the teacher.</p></div>`;
-  document.body.appendChild(overlay);
-  violationOverlay=overlay;
-
-  // Send the violation to the server immediately; the server terminates only
-  // this Reg No + Player ID session. The room state and other players stay live.
-  api("terminatePlayer",{room,regNo,playerId,focusViolation:true,reason:"TAB_OR_APP_SWITCH"})
-    .then(r=>console.info("Player violation recorded",r))
-    .catch(e=>console.error("Could not record player violation on server",e));
+  if(terminatedLocally||!room||focusViolationTimer||!state||Number(state.currentRound)<0||state.finished)return;
+  const overlay=document.createElement("div");overlay.id="focusWarning";overlay.style.cssText="position:fixed;inset:0;z-index:99999;background:#06101eeF;display:grid;place-items:center;padding:24px;color:#fff;text-align:center;font-family:Arial";
+  overlay.innerHTML=`<div style="max-width:440px;background:#14243a;border:1px solid #edc66d;border-radius:18px;padding:28px"><h2 style="color:#edc66d">⚠ Return to the Battle!</h2><p>Tab/app switch detected. Return to the battle. Your session and saved progress will remain available.</p></div>`;document.body.appendChild(overlay);violationOverlay=overlay;
+  const el=$("focusCount"); if(el) el.textContent=""; 
+  // Temporary focus loss is not a termination event. The player can return
+  // to the same session; server-side reconnect handling remains authoritative.
+  focusViolationTimer=setTimeout(()=>{focusViolationTimer=null;},60000);
 }
-function cancelViolationWarning(){
-  // A terminated player cannot restore the session by returning to the tab.
-  if(terminatedLocally)return;
-  if(focusViolationTimer){clearTimeout(focusViolationTimer);clearInterval(focusViolationTimer);focusViolationTimer=null;}
-  if(violationOverlay){violationOverlay.remove();violationOverlay=null;}
-}
-document.addEventListener("visibilitychange",()=>{if(document.hidden)showViolationWarning();});
-window.addEventListener("blur",()=>showViolationWarning());
+function cancelViolationWarning(){if(focusViolationTimer){clearTimeout(focusViolationTimer);clearInterval(focusViolationTimer);focusViolationTimer=null;}if(violationOverlay){violationOverlay.remove();violationOverlay=null;}}
+// Focus/visibility changes are intentionally not treated as violations.
+// Mobile notification shade, incoming calls, browser tab switches and OS
+// app suspension must never end a player's quiz session.
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)cancelViolationWarning();});
 window.addEventListener("focus",()=>cancelViolationWarning());
 
 /* =========================
@@ -452,10 +379,6 @@ function render() {
     renderedTaskSignature = taskSignature;
     if (newRound) {
       answered = {};
-      draftSaveTimers = {};
-      draftLatest = {};
-      draftSaveChains = {};
-      expiryFlushKey = "";
       riddleSelections = {};
       quizSelections = {};
       logoSelections = {};
@@ -609,7 +532,6 @@ function renderTasks(r) {
         btn.addEventListener("click", () => {
           if (answered[i]) return;
           riddleSelections[i] = btn.dataset.answer;
-          queueDraftSave(t.taskNo, riddleSelections[i], true);
           optionButtons.forEach(option => {
             option.classList.toggle("selected", option === btn);
             option.setAttribute("aria-pressed", option === btn ? "true" : "false");
@@ -638,18 +560,6 @@ function renderTasks(r) {
       return;
     }
 
-    // TIE BREAKER: immediate one-tap submit, no manual submit control.
-    if (state?.tieBreaker?.active && String(t.type).toUpperCase() === "QUIZ") {
-      const options = area.querySelectorAll(`[data-tiebreak-option="${i}"]`);
-      options.forEach(btn => btn.addEventListener("click", () => {
-        if (answered[i]) return;
-        options.forEach(x => x.disabled = true);
-        btn.classList.add("selected");
-        send(i, t.taskNo, btn.dataset.answer);
-      }));
-      return;
-    }
-
     // NORMAL QUIZ MCQ: selection is editable until SUBMIT ANSWER.
     if (String(t.type).toUpperCase() === "QUIZ") {
       const optionButtons = area.querySelectorAll(`[data-q="${i}"]`);
@@ -658,7 +568,6 @@ function renderTasks(r) {
         btn.addEventListener("click", () => {
           if (answered[i]) return;
           quizSelections[i] = btn.dataset.answer;
-          queueDraftSave(t.taskNo, quizSelections[i], true);
           optionButtons.forEach(option => {
             option.classList.toggle("selected", option === btn);
             option.setAttribute("aria-pressed", option === btn ? "true" : "false");
@@ -685,7 +594,6 @@ function renderTasks(r) {
         btn.addEventListener("click", () => {
           if (answered[i]) return;
           logoSelections[i] = btn.dataset.answer;
-          queueDraftSave(t.taskNo, logoSelections[i], true);
           optionButtons.forEach(option => {
             option.classList.toggle("selected", option === btn);
             option.setAttribute("aria-pressed", option === btn ? "true" : "false");
@@ -720,11 +628,6 @@ function renderTasks(r) {
       }
 
       const input = area.querySelector(`[data-input="${i}"]`);
-      if (input) {
-        input.addEventListener("input", () => {
-          if (!answered[i]) queueDraftSave(t.taskNo, input.value, false);
-        });
-      }
 
       if (input && Number(r.roundNo) === 5) {
         input.addEventListener("keydown", event => {
@@ -1002,22 +905,6 @@ function taskHTML(t, i, isRiddleRound = false) {
   }
 
 
-  // TIE BREAKER: one tap submits immediately; there is intentionally no submit button.
-  if (state?.tieBreaker?.active && type === "QUIZ") {
-    return `
-      <article class="task task-premium tie-breaker-task">
-        <small>⚡ SUDDEN DEATH • FIRST CORRECT ANSWER WINS</small>
-        <h3>${safe(t.prompt)}</h3>
-        <div class="answers">
-          ${(t.options || []).map((o, n) => `
-            <button type="button" class="answer" data-tiebreak-option="${i}" data-answer="${safe(o)}">
-              <span class="answer-letter">${"ABCD"[n] || n + 1}</span><span>${safe(o)}</span>
-            </button>`).join("")}
-        </div>
-        <p class="task-hint">Tap one option once. Your answer will be submitted immediately.</p>
-      </article>`;
-  }
-
   // NORMAL MULTIPLE-CHOICE QUIZ
   if (type === "QUIZ") {
     return `
@@ -1129,9 +1016,6 @@ async function send(i, taskNo, answer) {
     return;
   }
 
-  // Normal-round answers are draft-saved first. Tie-breaker taps are submitted
-  // directly so the first correct response reaches the server without delay.
-  if (!state?.tieBreaker?.active) await queueDraftSave(taskNo, answer, true);
   answered[i] = true;
 
   const buttons = document.querySelectorAll(
@@ -1157,7 +1041,7 @@ async function send(i, taskNo, answer) {
 
   let lastError;
 
-  for (let attempt = 1; attempt <= 3; attempt++) {
+  for (let attempt = 1; attempt <= 5; attempt++) {
     try {
       const result = await api("submitAnswer", payload);
 
@@ -1176,12 +1060,12 @@ async function send(i, taskNo, answer) {
     } catch (e) {
       lastError = e;
 
-      if (attempt < 3) {
+      if (attempt < 5) {
         $("feedback").textContent =
-          "Connection delayed. Checking saved answer… Attempt " +
-          (attempt + 1) + " of 3.";
-
-        await new Promise(resolve => setTimeout(resolve, 1500));
+          "Server busy. Safely retrying answer save… Attempt " +
+          (attempt + 1) + " of 5.";
+        const backoff = Math.min(7000, 900 * Math.pow(1.7, attempt - 1));
+        await new Promise(resolve => setTimeout(resolve, backoff + Math.floor(Math.random()*500)));
       }
     }
   }
@@ -1249,21 +1133,8 @@ function renderTimer() {
     $("teamProgress").style.width = "0%";
     return;
   }
-  if (Number(activeRound?.roundNo) === 5 && Number(state.roundPreviewStartedAt || 0) > 0) {
-    const previewStartedAt = Number(state.roundPreviewStartedAt || 0);
-    if (synchronizedNow < previewStartedAt) {
-      $("teamTimer").textContent = "READY";
-      $("teamProgress").style.width = "0%";
-      return;
-    }
-    if (synchronizedNow < startedAt) {
-      $("teamTimer").textContent = "PREVIEW";
-      $("teamProgress").style.width = "0%";
-      return;
-    }
-  } else if (synchronizedNow < startedAt) {
-    // The question is already visible; wait for the common server start time.
-    $("teamTimer").textContent = "READY";
+  if (Number(activeRound?.roundNo) === 5 && Number(state.roundPreviewStartedAt || 0) > 0 && synchronizedNow < startedAt) {
+    $("teamTimer").textContent = "PREVIEW";
     $("teamProgress").style.width = "0%";
     return;
   }
@@ -1276,14 +1147,6 @@ function renderTimer() {
         )
       )
     : duration;
-
-  if (!isTieBreaker && left === 0) {
-    const expiryKey = `${room}:${Number(state.currentRound)}:${startedAt}`;
-    if (expiryFlushKey !== expiryKey) {
-      expiryFlushKey = expiryKey;
-      flushDraftSaves().catch(error => console.warn("Expiry draft flush", error));
-    }
-  }
 
   $("teamTimer").textContent =
     String(Math.floor(left / 60)).padStart(2, "0") +
