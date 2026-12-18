@@ -217,7 +217,7 @@ function startPolling() {
     poller = setTimeout(async () => {
       if (!refreshInFlight) await refresh();
       scheduleNextPoll();
-    }, 12000 + Math.floor(Math.random() * 5000));
+    }, 10000 + Math.floor(Math.random() * 4000));
   };
   scheduleNextPoll();
   ticker = setInterval(renderTimer, 250);
@@ -232,7 +232,7 @@ async function refresh() {
 
     state = await api("getState", { room, team, regNo, playerId });
 
-    const visibleRound = (state.rounds || []).find(r => Number(r?.roundNo) === Number(state.currentRound ?? -1) + 1);
+    const visibleRound = state.rounds?.[Number(state.currentRound ?? -1)];
     if (Number(state.currentRound) >= 0 && (!visibleRound || !Array.isArray(visibleRound.tasks) || !visibleRound.tasks.length)) {
       const message = "Server returned no questions for Team " + (state.resolvedTeam || team) + ", Round " + (Number(state.currentRound) + 1) + ". Counts: " + JSON.stringify(state.questionCounts || []);
       $("tasks").innerHTML = `<article class="task task-premium"><h3>Question data missing at server</h3><p>${safe(message)}</p></article>`;
@@ -337,7 +337,7 @@ function render() {
   const isTieBreaker =
     state.tieBreaker?.active === true;
 
-  const r = rounds.find(item => Number(item?.roundNo) === idx + 1);
+  const r = rounds[idx];
 
   if (isTieBreaker && state.tieBreaker?.phase === "COUNTDOWN") {
     $("teamTitle").textContent = "⚡ TIE BREAKER LOADING";
@@ -874,7 +874,7 @@ function taskHTML(t, i, isRiddleRound = false) {
 
 
   const currentRoundNo = Number(
-    (state?.rounds || []).find(item => Number(item?.roundNo) === Number(state?.currentRound ?? -1) + 1)?.roundNo || 0
+    state?.rounds?.[Number(state?.currentRound ?? -1)]?.roundNo || 0
   );
 
 
@@ -1036,8 +1036,7 @@ async function send(i, taskNo, answer) {
     regNo,
     playerId,
     taskNo: Number(taskNo),
-    answer,
-    selectedAt: Date.now() + serverTimeOffset
+    answer
   };
 
   let lastError;
@@ -1055,6 +1054,7 @@ async function send(i, taskNo, answer) {
         $("teamScore").textContent = result.teamScore;
       }
 
+      await refresh();
       return;
 
     } catch (e) {
@@ -1118,7 +1118,7 @@ function renderTimer() {
     duration = 45;
 
   } else {
-    const r = (state.rounds || []).find(item => Number(item?.roundNo) === idx + 1);
+    const r = state.rounds?.[idx];
 
     if (!r) return;
 
@@ -1127,7 +1127,7 @@ function renderTimer() {
 
   const startedAt = Number(state.roundStartedAt || 0);
   const synchronizedNow = Date.now() + serverTimeOffset;
-  const activeRound = (state.rounds || []).find(item => Number(item?.roundNo) === idx + 1);
+  const activeRound = state.rounds?.[idx];
   if (!startedAt) {
     $("teamTimer").textContent = "WAIT";
     $("teamProgress").style.width = "0%";
@@ -1178,7 +1178,13 @@ function showFinal() {
   const codes = state.teamCodes || Object.keys(state.teams || {});
   const scores = state.scores || {};
   const individual = state.individualScores || {};
-  const winner = state.winner || state.tieBreaker?.winner || "";
+  const storedWinner = state.winner || state.tieBreaker?.winner || "";
+  const scoreA = Number(scores[codes[0]] || 0);
+  const scoreB = Number(scores[codes[1]] || 0);
+  // Never display a stale/tie-breaker winner when the final totals differ.
+  const winner = codes.length >= 2 && scoreA !== scoreB
+    ? (scoreA > scoreB ? codes[0] : codes[1])
+    : storedWinner;
   const all = codes.flatMap(c => individual[c] || [])
     .sort((a, b) => Number(b.score || 0) - Number(a.score || 0));
   const root = $("result");
