@@ -1,4 +1,4 @@
-const IKON_CLIENT_BUILD = "IKON-BB-25P-ROUND-SCORE-2026-12-19-01";
+const IKON_CLIENT_BUILD = "IKON-BB-25P-ROUND-SCORE-WIDE-2026-12-19-02";
 const API_URL = "https://script.google.com/macros/s/AKfycbzrKQ6DK0R8jjjmkIdptgWwTIkPmBa1IMKwR_Bgzy4Sivw_IA5ojRYIwPJZnI09d--AUw/exec";
 const $ = id => document.getElementById(id);
 let room = "";
@@ -53,6 +53,54 @@ function screen(id) {
     const el = $(x);
     if (el) el.classList.toggle("hidden", x !== id);
   });
+  if (id === "result") widenLeaderboardLayout();
+}
+
+/* Widen only the result/leaderboard view; leave login and game screens unchanged. */
+function widenLeaderboardLayout() {
+  const result = $("result");
+  if (!result) return;
+
+  // Find the constrained page wrapper around the result panel.
+  let node = result.parentElement;
+  let widened = false;
+  while (node && node !== document.body && node !== document.documentElement) {
+    const rect = node.getBoundingClientRect();
+    const css = window.getComputedStyle(node);
+    const maxWidth = parseFloat(css.maxWidth);
+    if (!widened && (rect.width < window.innerWidth * 0.92 ||
+        (Number.isFinite(maxWidth) && maxWidth < window.innerWidth * 0.92))) {
+      node.style.setProperty("width", "96vw", "important");
+      node.style.setProperty("max-width", "1800px", "important");
+      node.style.setProperty("margin-left", "auto", "important");
+      node.style.setProperty("margin-right", "auto", "important");
+      widened = true;
+    }
+    node = node.parentElement;
+  }
+
+  // Keep both team cards side-by-side and make every score column visible.
+  let style = document.getElementById("ikonLeaderboardWideStyles");
+  if (!style) {
+    style = document.createElement("style");
+    style.id = "ikonLeaderboardWideStyles";
+    style.textContent = `
+      #dynamicMembers { width:100% !important; max-width:none !important; grid-template-columns:repeat(2,minmax(0,1fr)) !important; gap:16px !important; }
+      #dynamicMembers .members-card { min-width:0 !important; width:100% !important; max-width:none !important; }
+      #dynamicMembers .member-table-wrap { width:100% !important; overflow-x:visible !important; }
+      #dynamicMembers .member-table { width:100% !important; min-width:0 !important; table-layout:fixed !important; border-collapse:collapse !important; }
+      #dynamicMembers .member-table th, #dynamicMembers .member-table td { padding:8px 5px !important; white-space:nowrap !important; font-size:11px !important; }
+      #dynamicMembers .member-table th:nth-child(2), #dynamicMembers .member-table td:nth-child(2) { width:22% !important; white-space:normal !important; }
+      #dynamicMembers .member-table th:nth-child(3), #dynamicMembers .member-table td:nth-child(3) { width:16% !important; }
+      #dynamicMembers .member-table th:first-child, #dynamicMembers .member-table td:first-child { width:9% !important; }
+      @media (max-width: 900px) {
+        #dynamicMembers { grid-template-columns:1fr !important; }
+        #dynamicMembers .member-table-wrap { overflow-x:auto !important; }
+        #dynamicMembers .member-table { min-width:760px !important; }
+      }
+    `;
+    document.head.appendChild(style);
+  }
 }
 
 
