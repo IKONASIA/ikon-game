@@ -473,6 +473,11 @@ function render() {
     ).forEach(x => x.disabled = true);
   }
 
+  if (Number(state.round5AllCompletedAt || 0) > 0 && Number(r.roundNo) === 5) {
+    const remaining = Math.max(0, 60 - Math.floor((Date.now() + serverTimeOffset - Number(state.round5AllCompletedAt)) / 1000));
+    $("feedback").textContent = "All players completed the image puzzle. Final leaderboard will appear in " + remaining + " seconds…";
+  }
+
   if (state.roundOver) {
     $("feedback").textContent =
       "Round complete. Waiting for next round…";
@@ -1153,6 +1158,17 @@ async function send(i, taskNo, answer) {
 function renderTimer() {
   if (!state || state.finished) return;
 
+  // Round 5: once every player has saved the image puzzle, show a shared
+  // 60-second countdown to the final leaderboard instead of waiting for the
+  // original round timer to expire.
+  const allPuzzleDoneAt = Number(state.round5AllCompletedAt || 0);
+  if (Number(state.rounds?.[Number(state.currentRound ?? -1)]?.roundNo) === 5 && allPuzzleDoneAt > 0) {
+    const remaining = Math.max(0, 60 - Math.floor((Date.now() + serverTimeOffset - allPuzzleDoneAt) / 1000));
+    $("teamTimer").textContent = "RESULT " + String(Math.floor(remaining / 60)).padStart(2, "0") + ":" + String(remaining % 60).padStart(2, "0");
+    $("teamProgress").style.width = ((60 - remaining) / 60 * 100) + "%";
+    return;
+  }
+
   const idx = Number(state.currentRound ?? -1);
 
   if (idx < 0) return;
@@ -1223,9 +1239,16 @@ function setText(id, value) {
 
 
 function showFinal() {
-  const codes = state.teamCodes || Object.keys(state.teams || {});
   const scores = state.scores || {};
   const individual = state.individualScores || {};
+  // Merge every known source of team IDs. Some older server responses expose
+  // only the first two teamCodes while teams/individualScores contain team 3.
+  const codes = [...new Set([
+    ...(Array.isArray(state.teamCodes) ? state.teamCodes : []),
+    ...Object.keys(state.teams || {}),
+    ...Object.keys(individual || {}),
+    ...Object.keys(scores || {})
+  ].map(v => String(v || '').trim()).filter(Boolean))];
   const storedWinner = state.winner || state.tieBreaker?.winner || "";
   const totals = codes.map(c=>Number(scores[c]||0));
   const maxScore = totals.length ? Math.max(...totals) : 0;
@@ -1243,7 +1266,14 @@ function showFinal() {
 
   // Existing static result markup is supported; dynamic containers remain
   // optional. This avoids writing innerHTML to a missing DOM element.
-  const dynamicScores = $("dynamicScores");
+  let dynamicScores = $("dynamicScores");
+  if (!dynamicScores) {
+    dynamicScores = document.createElement("div");
+    dynamicScores.id = "dynamicScores";
+    dynamicScores.className = "dynamic-scores-grid";
+    const winnerEl = $("winner");
+    (winnerEl?.parentElement || root).appendChild(dynamicScores);
+  }
   if (dynamicScores) {
     dynamicScores.innerHTML = codes.map((c, i) =>
       '<article class="team-score-card ' + (i % 2 ? 'team-b-card' : 'team-a-card') + '"><div class="team-card-top"><span class="team-symbol">' + safe(c) + '</span><span class="team-caption">TEAM TOTAL</span></div><h3>' + safe(state.teams?.[c]?.name || c) + '</h3><strong class="team-total">' + Number(scores[c] || 0) + '</strong><small>POINTS</small></article>'
@@ -1278,7 +1308,14 @@ function showFinal() {
     }).join("");
     return '<div class="member-table-wrap"><table class="member-table"><thead><tr><th>RANK</th><th>TEAM MEMBER</th><th>REG. NO.</th><th>ROUND 1</th><th>ROUND 2</th><th>ROUND 3</th><th>ROUND 4</th><th>ROUND 5</th><th>ATTEMPTS</th><th>TOTAL</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
   };
-  const dynamicMembers = $("dynamicMembers");
+  let dynamicMembers = $("dynamicMembers");
+  if (!dynamicMembers) {
+    dynamicMembers = document.createElement("div");
+    dynamicMembers.id = "dynamicMembers";
+    dynamicMembers.className = "dynamic-members-grid";
+    const scoresHost = $("dynamicScores");
+    (scoresHost?.parentElement || root).appendChild(dynamicMembers);
+  }
   if (dynamicMembers) {
     dynamicMembers.innerHTML = codes.map(c =>
       '<article class="members-card"><div class="members-heading"><span class="team-symbol">' + safe(c) + '</span><div><h3>' + safe(state.teams?.[c]?.name || c) + '</h3><small>PLAYER RANKING</small></div></div>' + buildMemberRows(c) + '</article>'
