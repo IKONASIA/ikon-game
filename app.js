@@ -1,4 +1,4 @@
-const IKON_CLIENT_BUILD = "IKON-BB-25P-ROUND-SCORE-WIDE-2026-12-19-02";
+const IKON_CLIENT_BUILD = "IKON-BB-25P-ROUND5-REJOIN-LEADERBOARD-2026-12-20-01";
 const API_URL = "https://script.google.com/macros/s/AKfycbzrKQ6DK0R8jjjmkIdptgWwTIkPmBa1IMKwR_Bgzy4Sivw_IA5ojRYIwPJZnI09d--AUw/exec";
 const $ = id => document.getElementById(id);
 let room = "";
