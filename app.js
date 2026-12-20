@@ -1,5 +1,5 @@
-const IKON_CLIENT_BUILD = "IKON-BB-25P-ROUND5-REJOIN-LEADERBOARD-2026-12-20-01";
-const API_URL = "https://script.google.com/macros/s/AKfycbyN-l-WMJ4s1OO_JF9ex1msnpLpkzvUZfYjDXm-F4PIDttwgdIJsH8Ev05eCPx-e0en7A/exec";
+const IKON_CLIENT_BUILD = "IKON-BB-25P-TIE-SYNC-2026-12-20-01";
+const API_URL = "https://script.google.com/macros/s/AKfycbzrKQ6DK0R8jjjmkIdptgWwTIkPmBa1IMKwR_Bgzy4Sivw_IA5ojRYIwPJZnI09d--AUw/exec";
 const $ = id => document.getElementById(id);
 let room = "";
 let team = "";
@@ -11,6 +11,8 @@ let poller = null;
 let ticker = null;
 let refreshInFlight = false;
 let readySentKey = "";
+let readyPollTimer = null;
+let readyPollInFlight = false;
 let renderedStartAt = 0;
 let answered = {};
 let renderedRound = "";
@@ -53,54 +55,6 @@ function screen(id) {
     const el = $(x);
     if (el) el.classList.toggle("hidden", x !== id);
   });
-  if (id === "result") widenLeaderboardLayout();
-}
-
-/* Widen only the result/leaderboard view; leave login and game screens unchanged. */
-function widenLeaderboardLayout() {
-  const result = $("result");
-  if (!result) return;
-
-  // Find the constrained page wrapper around the result panel.
-  let node = result.parentElement;
-  let widened = false;
-  while (node && node !== document.body && node !== document.documentElement) {
-    const rect = node.getBoundingClientRect();
-    const css = window.getComputedStyle(node);
-    const maxWidth = parseFloat(css.maxWidth);
-    if (!widened && (rect.width < window.innerWidth * 0.92 ||
-        (Number.isFinite(maxWidth) && maxWidth < window.innerWidth * 0.92))) {
-      node.style.setProperty("width", "96vw", "important");
-      node.style.setProperty("max-width", "1800px", "important");
-      node.style.setProperty("margin-left", "auto", "important");
-      node.style.setProperty("margin-right", "auto", "important");
-      widened = true;
-    }
-    node = node.parentElement;
-  }
-
-  // Keep both team cards side-by-side and make every score column visible.
-  let style = document.getElementById("ikonLeaderboardWideStyles");
-  if (!style) {
-    style = document.createElement("style");
-    style.id = "ikonLeaderboardWideStyles";
-    style.textContent = `
-      #dynamicMembers { width:100% !important; max-width:none !important; grid-template-columns:repeat(2,minmax(0,1fr)) !important; gap:16px !important; }
-      #dynamicMembers .members-card { min-width:0 !important; width:100% !important; max-width:none !important; }
-      #dynamicMembers .member-table-wrap { width:100% !important; overflow-x:visible !important; }
-      #dynamicMembers .member-table { width:100% !important; min-width:0 !important; table-layout:fixed !important; border-collapse:collapse !important; }
-      #dynamicMembers .member-table th, #dynamicMembers .member-table td { padding:8px 5px !important; white-space:nowrap !important; font-size:11px !important; }
-      #dynamicMembers .member-table th:nth-child(2), #dynamicMembers .member-table td:nth-child(2) { width:22% !important; white-space:normal !important; }
-      #dynamicMembers .member-table th:nth-child(3), #dynamicMembers .member-table td:nth-child(3) { width:16% !important; }
-      #dynamicMembers .member-table th:first-child, #dynamicMembers .member-table td:first-child { width:9% !important; }
-      @media (max-width: 900px) {
-        #dynamicMembers { grid-template-columns:1fr !important; }
-        #dynamicMembers .member-table-wrap { overflow-x:auto !important; }
-        #dynamicMembers .member-table { min-width:760px !important; }
-      }
-    `;
-    document.head.appendChild(style);
-  }
 }
 
 
@@ -265,7 +219,9 @@ function startPolling() {
     poller = setTimeout(async () => {
       if (!refreshInFlight) await refresh();
       scheduleNextPoll();
-    }, 10000 + Math.floor(Math.random() * 4000));
+    }, (state?.tieBreaker?.active || (state?.tieBreaker && state?.finished))
+      ? 2800 + Math.floor(Math.random() * 1200)
+      : 10000 + Math.floor(Math.random() * 4000));
   };
   scheduleNextPoll();
   ticker = setInterval(renderTimer, 250);
@@ -281,7 +237,8 @@ async function refresh() {
     state = await api("getState", { room, team, regNo, playerId });
 
     const visibleRound = state.rounds?.[Number(state.currentRound ?? -1)];
-    if (Number(state.currentRound) >= 0 && (!visibleRound || !Array.isArray(visibleRound.tasks) || !visibleRound.tasks.length)) {
+    const tieBreakerLoading = !!(state.tieBreaker?.active && state.tieBreaker?.phase === "COUNTDOWN");
+    if (!tieBreakerLoading && Number(state.currentRound) >= 0 && (!visibleRound || !Array.isArray(visibleRound.tasks) || !visibleRound.tasks.length)) {
       const message = "Server returned no questions for Team " + (state.resolvedTeam || team) + ", Round " + (Number(state.currentRound) + 1) + ". Counts: " + JSON.stringify(state.questionCounts || []);
       $("tasks").innerHTML = `<article class="task task-premium"><h3>Question data missing at server</h3><p>${safe(message)}</p></article>`;
       return;
@@ -459,9 +416,6 @@ function render() {
     $("teamTimer").textContent = "WAIT";
     $("teamProgress").style.width = "0%";
   }
-  if (!Number(state.roundStartedAt || 0)) {
-    document.querySelectorAll("#tasks button, #tasks input, #tasks select").forEach(el => { el.disabled = true; });
-  }
 
   if (
     isTieBreaker &&
@@ -486,34 +440,78 @@ function render() {
 function announceQuestionDisplayed(r, currentKey) {
   const version = Number(state?.questionVersion || 0);
   const key = `${room}:${version}:${currentKey}`;
-  if (readySentKey === key || Number(state?.roundStartedAt || 0) > 0) return;
+  if (Number(state?.roundStartedAt || 0) > 0) return;
+  if (readySentKey === key && readyPollTimer) return;
+
+  // A new question version cancels any stale readiness loop.
+  if (readyPollTimer) clearTimeout(readyPollTimer);
+  readyPollTimer = null;
   readySentKey = key;
+
   const area = $("tasks");
   const images = area ? Array.from(area.querySelectorAll("img")) : [];
-  const loaded = images.map(img => {
+  const imageReady = images.map(img => {
     if (img.complete) return Promise.resolve();
     return new Promise(resolve => {
-      img.addEventListener("load", resolve, { once: true });
-      img.addEventListener("error", resolve, { once: true });
+      const done = () => resolve();
+      img.addEventListener("load", done, { once: true });
+      img.addEventListener("error", done, { once: true });
     });
   });
-  Promise.all(loaded).then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
-    .then(() => api("ackQuestionReady", { room, regNo, playerId, questionVersion: version }))
-    .then(result => {
-      if (result?.retry) {
-        setTimeout(() => api("ackQuestionReady", { room, regNo, playerId, questionVersion: version })
-          .then(next => { if (next?.started && state && Number(state.questionVersion || 0) === version) { state.roundStartedAt = Number(next.roundStartedAt || Date.now()); state.roundPreviewStartedAt = Number(next.roundPreviewStartedAt || 0); state.questionReadyAt = Number(state.questionReadyAt || Date.now()); render(); renderTimer(); } })
-          .catch(error => console.warn("Question-ready retry", error)), 1200);
-      }
-      if (result?.started && state && Number(state.questionVersion || 0) === version) {
-        state.roundStartedAt = Number(result.roundStartedAt || Date.now());
-        state.roundPreviewStartedAt = Number(result.roundPreviewStartedAt || 0);
-        state.questionReadyAt = Number(state.questionReadyAt || Date.now());
-        render();
-        renderTimer();
-      }
-    })
-    .catch(error => { readySentKey = ""; console.warn("Question ready acknowledgement", error); });
+
+  const fontsReady = document.fonts?.ready || Promise.resolve();
+  Promise.all([Promise.all(imageReady), fontsReady])
+    .then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    .then(() => pollQuestionReady(key, version));
+}
+
+async function pollQuestionReady(key, version) {
+  if (readyPollInFlight || readySentKey !== key || !state || Number(state.questionVersion || 0) !== version) return;
+  if (Number(state.roundStartedAt || 0) > 0) {
+    readyPollTimer = null;
+    return;
+  }
+
+  readyPollInFlight = true;
+  const requestStartedAt = Date.now();
+  try {
+    const result = await api("ackQuestionReady", { room, regNo, playerId, questionVersion: version });
+    const responseReceivedAt = Date.now();
+    if (Number.isFinite(Number(result?.serverNow))) {
+      serverTimeOffset = Number(result.serverNow) - ((requestStartedAt + responseReceivedAt) / 2);
+    }
+
+    if (result?.stale || (state && Number(state.questionVersion || 0) !== version)) {
+      readySentKey = "";
+      readyPollTimer = null;
+      return;
+    }
+
+    if (result?.started && Number(result.roundStartedAt || 0) > 0) {
+      state.roundStartedAt = Number(result.roundStartedAt);
+      state.roundPreviewStartedAt = Number(result.roundPreviewStartedAt || 0);
+      state.questionReadyAt = Number(state.questionReadyAt || result.serverNow || Date.now());
+      readyPollTimer = null;
+      render();
+      renderTimer();
+      return;
+    }
+
+    const ready = Number(result?.ready || 0);
+    const total = Number(result?.total || 0);
+    if (result?.loading) {
+      $("feedback").textContent = "Tie-breaker question is being prepared. Timer has not started.";
+    } else if (total > 0) {
+      $("feedback").textContent = `Question ready: ${ready}/${total} members. Waiting for every screen…`;
+    }
+  } catch (error) {
+    console.warn("Question-ready acknowledgement retry:", error);
+  } finally {
+    readyPollInFlight = false;
+    if (readySentKey === key && state && Number(state.questionVersion || 0) === version && !Number(state.roundStartedAt || 0)) {
+      readyPollTimer = setTimeout(() => pollQuestionReady(key, version), 1000);
+    }
+  }
 }
 
 /* =========================
@@ -1179,6 +1177,9 @@ function renderTimer() {
   const startedAt = Number(state.roundStartedAt || 0);
   const synchronizedNow = Date.now() + serverTimeOffset;
   const activeRound = state.rounds?.[idx];
+  const questionArea = $("tasks");
+  const teamAlreadyAnswered = !!(isTieBreaker && Array.isArray(state.tieBreaker?.answeredTeams) && state.tieBreaker.answeredTeams.includes(team));
+  if (questionArea) questionArea.style.pointerEvents = (!startedAt || synchronizedNow < startedAt || teamAlreadyAnswered || state.roundOver || state.finished) ? "none" : "auto";
   if (!startedAt) {
     $("teamTimer").textContent = "WAIT";
     $("teamProgress").style.width = "0%";
@@ -1186,6 +1187,11 @@ function renderTimer() {
   }
   if (Number(activeRound?.roundNo) === 5 && Number(state.roundPreviewStartedAt || 0) > 0 && synchronizedNow < startedAt) {
     $("teamTimer").textContent = "PREVIEW";
+    $("teamProgress").style.width = "0%";
+    return;
+  }
+  if (synchronizedNow < startedAt) {
+    $("teamTimer").textContent = "READY";
     $("teamProgress").style.width = "0%";
     return;
   }
@@ -1226,22 +1232,10 @@ function setText(id, value) {
 
 
 function showFinal() {
+  const codes = state.teamCodes || Object.keys(state.teams || {});
   const scores = state.scores || {};
   const individual = state.individualScores || {};
-  // Merge every known source of team IDs. Some older server responses expose
-  // only the first two teamCodes while teams/individualScores contain team 3.
-  const codes = [...new Set([
-    ...(Array.isArray(state.teamCodes) ? state.teamCodes : []),
-    ...Object.keys(state.teams || {}),
-    ...Object.keys(individual || {}),
-    ...Object.keys(scores || {})
-  ].map(v => String(v || '').trim()).filter(Boolean))];
-  const storedWinner = state.winner || state.tieBreaker?.winner || "";
-  const totals = codes.map(c=>Number(scores[c]||0));
-  const maxScore = totals.length ? Math.max(...totals) : 0;
-  const leaders = codes.filter(c=>Number(scores[c]||0)===maxScore);
-  // A stored tie-break winner is used only when the overall top score is tied.
-  const winner = leaders.length===1 ? leaders[0] : (leaders.length>1 && leaders.includes(storedWinner) ? storedWinner : "");
+  const winner = state.winner || state.tieBreaker?.winner || "";
   const all = codes.flatMap(c => individual[c] || [])
     .sort((a, b) => Number(b.score || 0) - Number(a.score || 0));
   const root = $("result");
@@ -1253,14 +1247,7 @@ function showFinal() {
 
   // Existing static result markup is supported; dynamic containers remain
   // optional. This avoids writing innerHTML to a missing DOM element.
-  let dynamicScores = $("dynamicScores");
-  if (!dynamicScores) {
-    dynamicScores = document.createElement("div");
-    dynamicScores.id = "dynamicScores";
-    dynamicScores.className = "dynamic-scores-grid";
-    const winnerEl = $("winner");
-    (winnerEl?.parentElement || root).appendChild(dynamicScores);
-  }
+  const dynamicScores = $("dynamicScores");
   if (dynamicScores) {
     dynamicScores.innerHTML = codes.map((c, i) =>
       '<article class="team-score-card ' + (i % 2 ? 'team-b-card' : 'team-a-card') + '"><div class="team-card-top"><span class="team-symbol">' + safe(c) + '</span><span class="team-caption">TEAM TOTAL</span></div><h3>' + safe(state.teams?.[c]?.name || c) + '</h3><strong class="team-total">' + Number(scores[c] || 0) + '</strong><small>POINTS</small></article>'
@@ -1284,25 +1271,10 @@ function showFinal() {
   const buildMemberRows = c => {
     const list = individual[c] || [];
     if (!list.length) return '<div class="empty-members">No joined member records found.</div>';
-    const rows = list.map(m => {
-      const rounds = m.roundScores || {};
-      return '<tr><td><span class="rank-pill">' + (Number(m.rank) === 1 ? '🥇' : '#' + Number(m.rank)) + '</span></td>' +
-        '<td><strong>' + safe(m.name) + '</strong></td><td>' + safe(m.regNo) + '</td>' +
-        '<td>' + Number(rounds[1] || 0) + '</td><td>' + Number(rounds[2] || 0) + '</td>' +
-        '<td>' + Number(rounds[3] || 0) + '</td><td>' + Number(rounds[4] || 0) + '</td>' +
-        '<td>' + Number(rounds[5] || 0) + '</td><td>' + Number(m.attempts || 0) + '</td>' +
-        '<td><strong class="member-points">' + Number(m.score || 0) + '</strong></td></tr>';
-    }).join("");
-    return '<div class="member-table-wrap"><table class="member-table"><thead><tr><th>RANK</th><th>TEAM MEMBER</th><th>REG. NO.</th><th>ROUND 1</th><th>ROUND 2</th><th>ROUND 3</th><th>ROUND 4</th><th>ROUND 5</th><th>ATTEMPTS</th><th>TOTAL</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+    const rows = list.map(m => '<tr><td><span class="rank-pill">' + (Number(m.rank) === 1 ? '🥇' : '#' + Number(m.rank)) + '</span></td><td><strong>' + safe(m.name) + '</strong></td><td>' + safe(m.regNo) + '</td><td>' + Number(m.attempts || 0) + '</td><td><strong class="member-points">' + Number(m.score || 0) + '</strong></td></tr>').join("");
+    return '<div class="member-table-wrap"><table class="member-table"><thead><tr><th>RANK</th><th>TEAM MEMBER</th><th>REG. NO.</th><th>ATTEMPTS</th><th>SCORE</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
   };
-  let dynamicMembers = $("dynamicMembers");
-  if (!dynamicMembers) {
-    dynamicMembers = document.createElement("div");
-    dynamicMembers.id = "dynamicMembers";
-    dynamicMembers.className = "dynamic-members-grid";
-    const scoresHost = $("dynamicScores");
-    (scoresHost?.parentElement || root).appendChild(dynamicMembers);
-  }
+  const dynamicMembers = $("dynamicMembers");
   if (dynamicMembers) {
     dynamicMembers.innerHTML = codes.map(c =>
       '<article class="members-card"><div class="members-heading"><span class="team-symbol">' + safe(c) + '</span><div><h3>' + safe(state.teams?.[c]?.name || c) + '</h3><small>PLAYER RANKING</small></div></div>' + buildMemberRows(c) + '</article>'
