@@ -1,4 +1,5 @@
-const API_URL = "https://script.google.com/macros/s/AKfycbzrKQ6DK0R8jjjmkIdptgWwTIkPmBa1IMKwR_Bgzy4Sivw_IA5ojRYIwPJZnI09d--AUw/exec";
+const IKON_CLIENT_BUILD = "IKON-BB-25P-ROUND5-REJOIN-LEADERBOARD-2026-12-20-01";
+const API_URL = "https://script.google.com/macros/s/AKfycbyN-l-WMJ4s1OO_JF9ex1msnpLpkzvUZfYjDXm-F4PIDttwgdIJsH8Ev05eCPx-e0en7A/exec";
 const $ = id => document.getElementById(id);
 let room = "";
 let team = "";
@@ -14,7 +15,6 @@ let renderedStartAt = 0;
 let answered = {};
 let renderedRound = "";
 let renderedTaskSignature = "";
-
 // Round 4 riddle challenge: one option can be selected, then submitted.
 let riddleSelections = {};
 let quizSelections = {};
@@ -26,6 +26,7 @@ let heartbeatTimer = null;
 let focusViolationTimer = null;
 let violationOverlay = null;
 let terminatedLocally = false;
+console.info("IKON Brain Battle client build:", IKON_CLIENT_BUILD);
 
 function getOrCreatePlayerId(regNo) {
   const key = "ikonBrainBattlePlayerId_" + regNo;
@@ -52,6 +53,54 @@ function screen(id) {
     const el = $(x);
     if (el) el.classList.toggle("hidden", x !== id);
   });
+  if (id === "result") widenLeaderboardLayout();
+}
+
+/* Widen only the result/leaderboard view; leave login and game screens unchanged. */
+function widenLeaderboardLayout() {
+  const result = $("result");
+  if (!result) return;
+
+  // Find the constrained page wrapper around the result panel.
+  let node = result.parentElement;
+  let widened = false;
+  while (node && node !== document.body && node !== document.documentElement) {
+    const rect = node.getBoundingClientRect();
+    const css = window.getComputedStyle(node);
+    const maxWidth = parseFloat(css.maxWidth);
+    if (!widened && (rect.width < window.innerWidth * 0.92 ||
+        (Number.isFinite(maxWidth) && maxWidth < window.innerWidth * 0.92))) {
+      node.style.setProperty("width", "96vw", "important");
+      node.style.setProperty("max-width", "1800px", "important");
+      node.style.setProperty("margin-left", "auto", "important");
+      node.style.setProperty("margin-right", "auto", "important");
+      widened = true;
+    }
+    node = node.parentElement;
+  }
+
+  // Keep both team cards side-by-side and make every score column visible.
+  let style = document.getElementById("ikonLeaderboardWideStyles");
+  if (!style) {
+    style = document.createElement("style");
+    style.id = "ikonLeaderboardWideStyles";
+    style.textContent = `
+      #dynamicMembers { width:100% !important; max-width:none !important; grid-template-columns:repeat(2,minmax(0,1fr)) !important; gap:16px !important; }
+      #dynamicMembers .members-card { min-width:0 !important; width:100% !important; max-width:none !important; }
+      #dynamicMembers .member-table-wrap { width:100% !important; overflow-x:visible !important; }
+      #dynamicMembers .member-table { width:100% !important; min-width:0 !important; table-layout:fixed !important; border-collapse:collapse !important; }
+      #dynamicMembers .member-table th, #dynamicMembers .member-table td { padding:8px 5px !important; white-space:nowrap !important; font-size:11px !important; }
+      #dynamicMembers .member-table th:nth-child(2), #dynamicMembers .member-table td:nth-child(2) { width:22% !important; white-space:normal !important; }
+      #dynamicMembers .member-table th:nth-child(3), #dynamicMembers .member-table td:nth-child(3) { width:16% !important; }
+      #dynamicMembers .member-table th:first-child, #dynamicMembers .member-table td:first-child { width:9% !important; }
+      @media (max-width: 900px) {
+        #dynamicMembers { grid-template-columns:1fr !important; }
+        #dynamicMembers .member-table-wrap { overflow-x:auto !important; }
+        #dynamicMembers .member-table { min-width:760px !important; }
+      }
+    `;
+    document.head.appendChild(style);
+  }
 }
 
 
@@ -77,7 +126,7 @@ function safe(v) {
 function api(action, data = {}) {
   // joinPlayer is idempotent on the server (same RegNo resumes the same row),
   // so a failed JSONP transport can safely be retried without creating duplicates.
-  const maxAttempts = action === "joinPlayer" ? 3 : 1;
+  const maxAttempts = action === "joinPlayer" ? 5 : 1;
 
   return new Promise((resolve, reject) => {
     let attempt = 0;
@@ -89,8 +138,8 @@ function api(action, data = {}) {
       let settled = false;
 
       const timer = setTimeout(() => {
-        finishError(new Error("Server response timed out. Please retry JOIN once."));
-      }, 40000);
+        finishError(new Error("Server is busy. Your saved answer/session is retained; retry will not add duplicate marks."), action === "joinPlayer");
+      }, 65000);
 
       function cleanup() {
         clearTimeout(timer);
@@ -192,7 +241,8 @@ async function join() {
 
     terminatedLocally = false;
     screen("team");
-    startPolling();
+    // Stagger first state reads across clients to avoid a login-time request burst.
+    setTimeout(() => { if (room && playerId) startPolling(); }, Math.floor(Math.random() * 2500));
     startHeartbeat();
 
   } catch (e) {
@@ -215,7 +265,9 @@ function startPolling() {
     poller = setTimeout(async () => {
       if (!refreshInFlight) await refresh();
       scheduleNextPoll();
-    }, 4500 + Math.floor(Math.random() * 2500));
+    }, state?.tieBreaker?.active && !Number(state.roundStartedAt || 0)
+      ? 1000 + Math.floor(Math.random() * 300)
+      : 10000 + Math.floor(Math.random() * 4000));
   };
   scheduleNextPoll();
   ticker = setInterval(renderTimer, 250);
@@ -257,8 +309,10 @@ async function refresh() {
 
   } catch (e) {
     $("connection").textContent = "● Server error";
-    if ($("tasks")) $("tasks").innerHTML = `<article class="task task-premium"><h3>Question server error</h3><p>${safe(e.message || e)}</p></article>`;
-    console.warn(e);
+    // Preserve the live question and all local selections during transient
+    // Apps Script lock contention/network errors. The next poll will recover.
+    if ($("feedback")) $("feedback").textContent = "Connection delayed — your current question and selections are kept. Reconnecting automatically…";
+    console.warn("Transient state poll failure:", e);
   } finally {
     refreshInFlight = false;
   }
@@ -269,18 +323,23 @@ async function refresh() {
 function startHeartbeat(){
   if(heartbeatTimer) clearInterval(heartbeatTimer);
   const beat=()=>{if(!room||!regNo||!playerId||terminatedLocally)return;api("heartbeat",{room,regNo,playerId}).catch(e=>console.warn("heartbeat",e));};
-  beat(); heartbeatTimer=setInterval(beat,30000);
+  beat(); heartbeatTimer=setInterval(beat,60000);
 }
 function showViolationWarning(){
   if(terminatedLocally||!room||focusViolationTimer||!state||Number(state.currentRound)<0||state.finished)return;
   const overlay=document.createElement("div");overlay.id="focusWarning";overlay.style.cssText="position:fixed;inset:0;z-index:99999;background:#06101eeF;display:grid;place-items:center;padding:24px;color:#fff;text-align:center;font-family:Arial";
-  overlay.innerHTML=`<div style="max-width:440px;background:#14243a;border:1px solid #edc66d;border-radius:18px;padding:28px"><h2 style="color:#edc66d">⚠ Return to the Battle!</h2><p>Tab/app switch detected. Return within <strong id="focusCount">5</strong> seconds or your player session will be terminated.</p></div>`;document.body.appendChild(overlay);violationOverlay=overlay;
-  let left=5;const tick=()=>{const el=$("focusCount");if(el)el.textContent=left;if(left<=0){clearInterval(focusViolationTimer);focusViolationTimer=null;api("terminatePlayer",{room,regNo,playerId}).finally(()=>{terminatedLocally=true;screen("home");$("loginMessage").textContent="Your session was terminated for leaving the battle. Contact your teacher.";});return;}left--;};tick();focusViolationTimer=setInterval(tick,1000);
+  overlay.innerHTML=`<div style="max-width:440px;background:#14243a;border:1px solid #edc66d;border-radius:18px;padding:28px"><h2 style="color:#edc66d">⚠ Return to the Battle!</h2><p>Tab/app switch detected. Return to the battle. Your session and saved progress will remain available.</p></div>`;document.body.appendChild(overlay);violationOverlay=overlay;
+  const el=$("focusCount"); if(el) el.textContent=""; 
+  // Temporary focus loss is not a termination event. The player can return
+  // to the same session; server-side reconnect handling remains authoritative.
+  focusViolationTimer=setTimeout(()=>{focusViolationTimer=null;},60000);
 }
-function cancelViolationWarning(){if(focusViolationTimer){clearInterval(focusViolationTimer);focusViolationTimer=null;}if(violationOverlay){violationOverlay.remove();violationOverlay=null;}}
-document.addEventListener("visibilitychange",()=>{if(document.hidden)showViolationWarning();else cancelViolationWarning();});
-window.addEventListener("blur",()=>{if(!document.hidden)showViolationWarning();});
-window.addEventListener("focus",()=>{if(!document.hidden)cancelViolationWarning();});
+function cancelViolationWarning(){if(focusViolationTimer){clearTimeout(focusViolationTimer);clearInterval(focusViolationTimer);focusViolationTimer=null;}if(violationOverlay){violationOverlay.remove();violationOverlay=null;}}
+// Focus/visibility changes are intentionally not treated as violations.
+// Mobile notification shade, incoming calls, browser tab switches and OS
+// app suspension must never end a player's quiz session.
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)cancelViolationWarning();});
+window.addEventListener("focus",()=>cancelViolationWarning());
 
 /* =========================
    CURRENT ROUND IDENTIFIER
@@ -326,9 +385,25 @@ function render() {
   }
 
   const isTieBreaker =
-    state.tieBreaker?.active === true;
+    state.tieBreaker?.active === true || state.tieBreaker?.phase === "RESULT";
 
   const r = rounds[idx];
+
+  if (isTieBreaker && state.tieBreaker?.phase === "RESULT") {
+    const remaining = Math.max(0, Math.ceil((Number(state.tieBreaker.resultUntil || 0) - (Date.now() + serverTimeOffset)) / 1000));
+    const winnerCode = state.tieBreaker.winner || state.winner || "";
+    const winnerName = winnerCode ? (state.teams?.[winnerCode]?.name || winnerCode) : "";
+    $("teamTitle").textContent = "⚡ TIE BREAKER RESULT";
+    $("tasks").innerHTML = `<article class="task task-premium"><h2>⚡ ${winnerCode ? "TIE BREAKER WINNER" : "MATCH DRAW"}</h2><h3>${safe(winnerName || "No winner")}</h3><p>${safe(state.tieBreaker.message || "Tie result declared.")}</p><p>Final leaderboard will open in ${remaining} seconds…</p></article>`;
+    $("feedback").textContent = "Tie result announced. Final leaderboard will open shortly.";
+    return;
+  }
+
+  if (isTieBreaker && state.tieBreaker?.phase === "COUNTDOWN") {
+    $("teamTitle").textContent = "⚡ TIE BREAKER LOADING";
+    $("tasks").innerHTML = "<article class='task task-premium'><h2>⚡ Tie Breaker Loading</h2><p>Both teams will receive the same question. Please wait…</p></article>";
+    return;
+  }
 
   if (!r) {
     $("teamTitle").textContent = "Round data is not available";
@@ -408,6 +483,11 @@ function render() {
     document.querySelectorAll(
       "#tasks button, #tasks input"
     ).forEach(x => x.disabled = true);
+  }
+
+  if (Number(state.round5AllCompletedAt || 0) > 0 && Number(r.roundNo) === 5) {
+    const remaining = Math.max(0, 90 - Math.floor((Date.now() + serverTimeOffset - Number(state.round5AllCompletedAt)) / 1000));
+    $("feedback").textContent = "All players completed the image puzzle. Final leaderboard will appear in " + remaining + " seconds…";
   }
 
   if (state.roundOver) {
@@ -1026,7 +1106,7 @@ async function send(i, taskNo, answer) {
 
   let lastError;
 
-  for (let attempt = 1; attempt <= 3; attempt++) {
+  for (let attempt = 1; attempt <= 5; attempt++) {
     try {
       const result = await api("submitAnswer", payload);
 
@@ -1045,12 +1125,12 @@ async function send(i, taskNo, answer) {
     } catch (e) {
       lastError = e;
 
-      if (attempt < 3) {
+      if (attempt < 5) {
         $("feedback").textContent =
-          "Connection delayed. Checking saved answer… Attempt " +
-          (attempt + 1) + " of 3.";
-
-        await new Promise(resolve => setTimeout(resolve, 1500));
+          "Server busy. Safely retrying answer save… Attempt " +
+          (attempt + 1) + " of 5.";
+        const backoff = Math.min(7000, 900 * Math.pow(1.7, attempt - 1));
+        await new Promise(resolve => setTimeout(resolve, backoff + Math.floor(Math.random()*500)));
       }
     }
   }
@@ -1089,6 +1169,25 @@ async function send(i, taskNo, answer) {
 
 function renderTimer() {
   if (!state || state.finished) return;
+
+  if (state.tieBreaker?.phase === "RESULT") {
+    const remaining = Math.max(0, Math.ceil((Number(state.tieBreaker.resultUntil || 0) - (Date.now() + serverTimeOffset)) / 1000));
+    $("teamTimer").textContent = "RESULT 00:" + String(remaining).padStart(2, "0");
+    $("teamProgress").style.width = ((10 - remaining) / 10 * 100) + "%";
+    if (remaining <= 0 && !refreshInFlight) refresh();
+    return;
+  }
+
+  // Round 5: once every player has saved the image puzzle, show a shared
+  // 60-second countdown to the final leaderboard instead of waiting for the
+  // original round timer to expire.
+  const allPuzzleDoneAt = Number(state.round5AllCompletedAt || 0);
+  if (Number(state.rounds?.[Number(state.currentRound ?? -1)]?.roundNo) === 5 && allPuzzleDoneAt > 0) {
+    const remaining = Math.max(0, 90 - Math.floor((Date.now() + serverTimeOffset - allPuzzleDoneAt) / 1000));
+    $("teamTimer").textContent = "RESULT " + String(Math.floor(remaining / 60)).padStart(2, "0") + ":" + String(remaining % 60).padStart(2, "0");
+    $("teamProgress").style.width = ((90 - remaining) / 90 * 100) + "%";
+    return;
+  }
 
   const idx = Number(state.currentRound ?? -1);
 
@@ -1160,10 +1259,22 @@ function setText(id, value) {
 
 
 function showFinal() {
-  const codes = state.teamCodes || Object.keys(state.teams || {});
   const scores = state.scores || {};
   const individual = state.individualScores || {};
-  const winner = state.winner || state.tieBreaker?.winner || "";
+  // Merge every known source of team IDs. Some older server responses expose
+  // only the first two teamCodes while teams/individualScores contain team 3.
+  const codes = [...new Set([
+    ...(Array.isArray(state.teamCodes) ? state.teamCodes : []),
+    ...Object.keys(state.teams || {}),
+    ...Object.keys(individual || {}),
+    ...Object.keys(scores || {})
+  ].map(v => String(v || '').trim()).filter(Boolean))];
+  const storedWinner = state.winner || state.tieBreaker?.winner || "";
+  const totals = codes.map(c=>Number(scores[c]||0));
+  const maxScore = totals.length ? Math.max(...totals) : 0;
+  const leaders = codes.filter(c=>Number(scores[c]||0)===maxScore);
+  // A stored tie-break winner is used only when the overall top score is tied.
+  const winner = leaders.length===1 ? leaders[0] : (leaders.length>1 && leaders.includes(storedWinner) ? storedWinner : "");
   const all = codes.flatMap(c => individual[c] || [])
     .sort((a, b) => Number(b.score || 0) - Number(a.score || 0));
   const root = $("result");
@@ -1175,7 +1286,14 @@ function showFinal() {
 
   // Existing static result markup is supported; dynamic containers remain
   // optional. This avoids writing innerHTML to a missing DOM element.
-  const dynamicScores = $("dynamicScores");
+  let dynamicScores = $("dynamicScores");
+  if (!dynamicScores) {
+    dynamicScores = document.createElement("div");
+    dynamicScores.id = "dynamicScores";
+    dynamicScores.className = "dynamic-scores-grid";
+    const winnerEl = $("winner");
+    (winnerEl?.parentElement || root).appendChild(dynamicScores);
+  }
   if (dynamicScores) {
     dynamicScores.innerHTML = codes.map((c, i) =>
       '<article class="team-score-card ' + (i % 2 ? 'team-b-card' : 'team-a-card') + '"><div class="team-card-top"><span class="team-symbol">' + safe(c) + '</span><span class="team-caption">TEAM TOTAL</span></div><h3>' + safe(state.teams?.[c]?.name || c) + '</h3><strong class="team-total">' + Number(scores[c] || 0) + '</strong><small>POINTS</small></article>'
@@ -1199,10 +1317,25 @@ function showFinal() {
   const buildMemberRows = c => {
     const list = individual[c] || [];
     if (!list.length) return '<div class="empty-members">No joined member records found.</div>';
-    const rows = list.map(m => '<tr><td><span class="rank-pill">' + (Number(m.rank) === 1 ? '🥇' : '#' + Number(m.rank)) + '</span></td><td><strong>' + safe(m.name) + '</strong></td><td>' + safe(m.regNo) + '</td><td>' + Number(m.attempts || 0) + '</td><td><strong class="member-points">' + Number(m.score || 0) + '</strong></td></tr>').join("");
-    return '<div class="member-table-wrap"><table class="member-table"><thead><tr><th>RANK</th><th>TEAM MEMBER</th><th>REG. NO.</th><th>ATTEMPTS</th><th>SCORE</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+    const rows = list.map(m => {
+      const rounds = m.roundScores || {};
+      return '<tr><td><span class="rank-pill">' + (Number(m.rank) === 1 ? '🥇' : '#' + Number(m.rank)) + '</span></td>' +
+        '<td><strong>' + safe(m.name) + '</strong></td><td>' + safe(m.regNo) + '</td>' +
+        '<td>' + Number(rounds[1] || 0) + '</td><td>' + Number(rounds[2] || 0) + '</td>' +
+        '<td>' + Number(rounds[3] || 0) + '</td><td>' + Number(rounds[4] || 0) + '</td>' +
+        '<td>' + Number(rounds[5] || 0) + '</td><td>' + Number(m.attempts || 0) + '</td>' +
+        '<td><strong class="member-points">' + Number(m.score || 0) + '</strong></td></tr>';
+    }).join("");
+    return '<div class="member-table-wrap"><table class="member-table"><thead><tr><th>RANK</th><th>TEAM MEMBER</th><th>REG. NO.</th><th>ROUND 1</th><th>ROUND 2</th><th>ROUND 3</th><th>ROUND 4</th><th>ROUND 5</th><th>ATTEMPTS</th><th>TOTAL</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
   };
-  const dynamicMembers = $("dynamicMembers");
+  let dynamicMembers = $("dynamicMembers");
+  if (!dynamicMembers) {
+    dynamicMembers = document.createElement("div");
+    dynamicMembers.id = "dynamicMembers";
+    dynamicMembers.className = "dynamic-members-grid";
+    const scoresHost = $("dynamicScores");
+    (scoresHost?.parentElement || root).appendChild(dynamicMembers);
+  }
   if (dynamicMembers) {
     dynamicMembers.innerHTML = codes.map(c =>
       '<article class="members-card"><div class="members-heading"><span class="team-symbol">' + safe(c) + '</span><div><h3>' + safe(state.teams?.[c]?.name || c) + '</h3><small>PLAYER RANKING</small></div></div>' + buildMemberRows(c) + '</article>'
