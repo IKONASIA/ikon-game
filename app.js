@@ -282,8 +282,13 @@ async function refresh() {
 
     state = await api("getState", { room, team, regNo, playerId });
 
+    // A completed tie-breaker intentionally has no active Round 6 question.
+    // Do not let the missing question guard block the final leaderboard.
+    const matchComplete = state.finished === true || state.tieBreaker?.phase === "COMPLETE";
+    if (matchComplete) state.finished = true;
+
     const visibleRound = state.rounds?.[Number(state.currentRound ?? -1)];
-    if (Number(state.currentRound) >= 0 && (!visibleRound || !Array.isArray(visibleRound.tasks) || !visibleRound.tasks.length)) {
+    if (!matchComplete && Number(state.currentRound) >= 0 && (!visibleRound || !Array.isArray(visibleRound.tasks) || !visibleRound.tasks.length)) {
       const message = "Server returned no questions for Team " + (state.resolvedTeam || team) + ", Round " + (Number(state.currentRound) + 1) + ". Counts: " + JSON.stringify(state.questionCounts || []);
       $("tasks").innerHTML = `<article class="task task-premium"><h3>Question data missing at server</h3><p>${safe(message)}</p></article>`;
       return;
