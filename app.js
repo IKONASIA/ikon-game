@@ -1,3 +1,4 @@
+const IKON_CLIENT_BUILD = "IKON-BB-25P-ROUND-SCORE-WIDE-2026-12-19-02";
 const API_URL = "https://script.google.com/macros/s/AKfycbzrKQ6DK0R8jjjmkIdptgWwTIkPmBa1IMKwR_Bgzy4Sivw_IA5ojRYIwPJZnI09d--AUw/exec";
 const $ = id => document.getElementById(id);
 let room = "";
@@ -25,6 +26,8 @@ let heartbeatTimer = null;
 let focusViolationTimer = null;
 let violationOverlay = null;
 let terminatedLocally = false;
+console.info("IKON Brain Battle client build:", IKON_CLIENT_BUILD);
+
 function getOrCreatePlayerId(regNo) {
   const key = "ikonBrainBattlePlayerId_" + regNo;
   let id = localStorage.getItem(key);
