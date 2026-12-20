@@ -1,5 +1,5 @@
 const IKON_CLIENT_BUILD = "IKON-BB-25P-ROUND-SCORE-WIDE-2026-12-19-02";
-const API_URL = "https://script.google.com/macros/s/AKfycbzrKQ6DK0R8jjjmkIdptgWwTIkPmBa1IMKwR_Bgzy4Sivw_IA5ojRYIwPJZnI09d--AUw/exec";
+const API_URL = "https://script.google.com/macros/s/AKfycbyN-l-WMJ4s1OO_JF9ex1msnpLpkzvUZfYjDXm-F4PIDttwgdIJsH8Ev05eCPx-e0en7A/exec";
 const $ = id => document.getElementById(id);
 let room = "";
 let team = "";
