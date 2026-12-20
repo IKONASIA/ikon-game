@@ -1,3 +1,4 @@
+const IKON_CLIENT_BUILD = "IKON-BB-25P-LOWLOAD-B2-GATED-2026-12-18-02";
 const API_URL = "https://script.google.com/macros/s/AKfycbzrKQ6DK0R8jjjmkIdptgWwTIkPmBa1IMKwR_Bgzy4Sivw_IA5ojRYIwPJZnI09d--AUw/exec";
 const $ = id => document.getElementById(id);
 let room = "";
@@ -14,7 +15,6 @@ let renderedStartAt = 0;
 let answered = {};
 let renderedRound = "";
 let renderedTaskSignature = "";
-
 // Round 4 riddle challenge: one option can be selected, then submitted.
 let riddleSelections = {};
 let quizSelections = {};
@@ -26,6 +26,7 @@ let heartbeatTimer = null;
 let focusViolationTimer = null;
 let violationOverlay = null;
 let terminatedLocally = false;
+console.info("IKON Brain Battle client build:", IKON_CLIENT_BUILD);
 
 function getOrCreatePlayerId(regNo) {
   const key = "ikonBrainBattlePlayerId_" + regNo;
@@ -77,7 +78,7 @@ function safe(v) {
 function api(action, data = {}) {
   // joinPlayer is idempotent on the server (same RegNo resumes the same row),
   // so a failed JSONP transport can safely be retried without creating duplicates.
-  const maxAttempts = action === "joinPlayer" ? 3 : 1;
+  const maxAttempts = action === "joinPlayer" ? 5 : 1;
 
   return new Promise((resolve, reject) => {
     let attempt = 0;
@@ -89,8 +90,8 @@ function api(action, data = {}) {
       let settled = false;
 
       const timer = setTimeout(() => {
-        finishError(new Error("Server response timed out. Please retry JOIN once."));
-      }, 40000);
+        finishError(new Error("Server is busy. Your saved answer/session is retained; retry will not add duplicate marks."), action === "joinPlayer");
+      }, 65000);
 
       function cleanup() {
         clearTimeout(timer);
@@ -192,7 +193,8 @@ async function join() {
 
     terminatedLocally = false;
     screen("team");
-    startPolling();
+    // Stagger first state reads across clients to avoid a login-time request burst.
+    setTimeout(() => { if (room && playerId) startPolling(); }, Math.floor(Math.random() * 2500));
     startHeartbeat();
 
   } catch (e) {
@@ -215,7 +217,7 @@ function startPolling() {
     poller = setTimeout(async () => {
       if (!refreshInFlight) await refresh();
       scheduleNextPoll();
-    }, 1400 + Math.floor(Math.random() * 250));
+    }, 10000 + Math.floor(Math.random() * 4000));
   };
   scheduleNextPoll();
   ticker = setInterval(renderTimer, 250);
@@ -257,8 +259,10 @@ async function refresh() {
 
   } catch (e) {
     $("connection").textContent = "● Server error";
-    if ($("tasks")) $("tasks").innerHTML = `<article class="task task-premium"><h3>Question server error</h3><p>${safe(e.message || e)}</p></article>`;
-    console.warn(e);
+    // Preserve the live question and all local selections during transient
+    // Apps Script lock contention/network errors. The next poll will recover.
+    if ($("feedback")) $("feedback").textContent = "Connection delayed — your current question and selections are kept. Reconnecting automatically…";
+    console.warn("Transient state poll failure:", e);
   } finally {
     refreshInFlight = false;
   }
@@ -269,18 +273,23 @@ async function refresh() {
 function startHeartbeat(){
   if(heartbeatTimer) clearInterval(heartbeatTimer);
   const beat=()=>{if(!room||!regNo||!playerId||terminatedLocally)return;api("heartbeat",{room,regNo,playerId}).catch(e=>console.warn("heartbeat",e));};
-  beat(); heartbeatTimer=setInterval(beat,30000);
+  beat(); heartbeatTimer=setInterval(beat,60000);
 }
 function showViolationWarning(){
   if(terminatedLocally||!room||focusViolationTimer||!state||Number(state.currentRound)<0||state.finished)return;
   const overlay=document.createElement("div");overlay.id="focusWarning";overlay.style.cssText="position:fixed;inset:0;z-index:99999;background:#06101eeF;display:grid;place-items:center;padding:24px;color:#fff;text-align:center;font-family:Arial";
-  overlay.innerHTML=`<div style="max-width:440px;background:#14243a;border:1px solid #edc66d;border-radius:18px;padding:28px"><h2 style="color:#edc66d">⚠ Return to the Battle!</h2><p>Tab/app switch detected. Return within <strong id="focusCount">5</strong> seconds or your player session will be terminated.</p></div>`;document.body.appendChild(overlay);violationOverlay=overlay;
-  let left=5;const tick=()=>{const el=$("focusCount");if(el)el.textContent=left;if(left<=0){clearInterval(focusViolationTimer);focusViolationTimer=null;api("terminatePlayer",{room,regNo,playerId}).finally(()=>{terminatedLocally=true;screen("home");$("loginMessage").textContent="Your session was terminated for leaving the battle. Contact your teacher.";});return;}left--;};tick();focusViolationTimer=setInterval(tick,1000);
+  overlay.innerHTML=`<div style="max-width:440px;background:#14243a;border:1px solid #edc66d;border-radius:18px;padding:28px"><h2 style="color:#edc66d">⚠ Return to the Battle!</h2><p>Tab/app switch detected. Return to the battle. Your session and saved progress will remain available.</p></div>`;document.body.appendChild(overlay);violationOverlay=overlay;
+  const el=$("focusCount"); if(el) el.textContent=""; 
+  // Temporary focus loss is not a termination event. The player can return
+  // to the same session; server-side reconnect handling remains authoritative.
+  focusViolationTimer=setTimeout(()=>{focusViolationTimer=null;},60000);
 }
-function cancelViolationWarning(){if(focusViolationTimer){clearInterval(focusViolationTimer);focusViolationTimer=null;}if(violationOverlay){violationOverlay.remove();violationOverlay=null;}}
-document.addEventListener("visibilitychange",()=>{if(document.hidden)showViolationWarning();else cancelViolationWarning();});
-window.addEventListener("blur",()=>{if(!document.hidden)showViolationWarning();});
-window.addEventListener("focus",()=>{if(!document.hidden)cancelViolationWarning();});
+function cancelViolationWarning(){if(focusViolationTimer){clearTimeout(focusViolationTimer);clearInterval(focusViolationTimer);focusViolationTimer=null;}if(violationOverlay){violationOverlay.remove();violationOverlay=null;}}
+// Focus/visibility changes are intentionally not treated as violations.
+// Mobile notification shade, incoming calls, browser tab switches and OS
+// app suspension must never end a player's quiz session.
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)cancelViolationWarning();});
+window.addEventListener("focus",()=>cancelViolationWarning());
 
 /* =========================
    CURRENT ROUND IDENTIFIER
@@ -329,6 +338,12 @@ function render() {
     state.tieBreaker?.active === true;
 
   const r = rounds[idx];
+
+  if (isTieBreaker && state.tieBreaker?.phase === "COUNTDOWN") {
+    $("teamTitle").textContent = "⚡ TIE BREAKER LOADING";
+    $("tasks").innerHTML = "<article class='task task-premium'><h2>⚡ Tie Breaker Loading</h2><p>Both teams will receive the same question. Please wait…</p></article>";
+    return;
+  }
 
   if (!r) {
     $("teamTitle").textContent = "Round data is not available";
@@ -1026,7 +1041,7 @@ async function send(i, taskNo, answer) {
 
   let lastError;
 
-  for (let attempt = 1; attempt <= 3; attempt++) {
+  for (let attempt = 1; attempt <= 5; attempt++) {
     try {
       const result = await api("submitAnswer", payload);
 
@@ -1045,12 +1060,12 @@ async function send(i, taskNo, answer) {
     } catch (e) {
       lastError = e;
 
-      if (attempt < 3) {
+      if (attempt < 5) {
         $("feedback").textContent =
-          "Connection delayed. Checking saved answer… Attempt " +
-          (attempt + 1) + " of 3.";
-
-        await new Promise(resolve => setTimeout(resolve, 1500));
+          "Server busy. Safely retrying answer save… Attempt " +
+          (attempt + 1) + " of 5.";
+        const backoff = Math.min(7000, 900 * Math.pow(1.7, attempt - 1));
+        await new Promise(resolve => setTimeout(resolve, backoff + Math.floor(Math.random()*500)));
       }
     }
   }
