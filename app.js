@@ -389,13 +389,8 @@ function render() {
 
   const r = rounds[idx];
 
-  if (isTieBreaker && state.tieBreaker?.phase === "RESULT") {
-    const remaining = Math.max(0, Math.ceil((Number(state.tieBreaker.resultUntil || 0) - (Date.now() + serverTimeOffset)) / 1000));
-    const winnerCode = state.tieBreaker.winner || state.winner || "";
-    const winnerName = winnerCode ? (state.teams?.[winnerCode]?.name || winnerCode) : "";
-    $("teamTitle").textContent = "⚡ TIE BREAKER RESULT";
-    $("tasks").innerHTML = `<article class="task task-premium"><h2>⚡ ${winnerCode ? "TIE BREAKER WINNER" : "MATCH DRAW"}</h2><h3>${safe(winnerName || "No winner")}</h3><p>${safe(state.tieBreaker.message || "Tie result declared.")}</p><p>Final leaderboard will open in ${remaining} seconds…</p></article>`;
-    $("feedback").textContent = "Tie result announced. Final leaderboard will open shortly.";
+  if (isTieBreaker && state.tieBreaker?.phase === "RESULT" && state.finished) {
+    showFinal();
     return;
   }
 
@@ -483,11 +478,6 @@ function render() {
     document.querySelectorAll(
       "#tasks button, #tasks input"
     ).forEach(x => x.disabled = true);
-  }
-
-  if (Number(state.round5AllCompletedAt || 0) > 0 && Number(r.roundNo) === 5) {
-    const remaining = Math.max(0, 90 - Math.floor((Date.now() + serverTimeOffset - Number(state.round5AllCompletedAt)) / 1000));
-    $("feedback").textContent = "All players completed the image puzzle. Final leaderboard will appear in " + remaining + " seconds…";
   }
 
   if (state.roundOver) {
@@ -723,7 +713,7 @@ function clearPuzzleStates() {
 
 function setupPuzzleTask(t, i) {
   const imageUrl = t.imageUrl || driveImageUrl(t.prompt);
-  const grid = Math.max(3, Math.min(5, Number(t.gridSize) || 4));
+  const grid = Math.max(3, Math.min(16, Number(t.gridSize) || 4));
   const previewSec = Math.max(1, Number(t.previewSec) || 10);
   const preview = document.querySelector(`[data-puzzle-preview="${i}"]`);
   const board = document.querySelector(`[data-puzzle-board="${i}"]`);
@@ -946,7 +936,7 @@ function taskHTML(t, i, isRiddleRound = false) {
   // ROUND 5: ADMIN-UPLOADED IMAGE SHUFFLE PUZZLE.
   if (currentRoundNo === 5 || type === "PUZZLE") {
     const imageUrl = t.imageUrl || driveImageUrl(t.prompt);
-    const grid = Math.max(3, Math.min(5, Number(t.gridSize) || 4));
+    const grid = Math.max(3, Math.min(16, Number(t.gridSize) || 4));
     const previewSec = Math.max(1, Number(t.previewSec) || 10);
     return `
       <article class="task task-premium puzzle-task">
@@ -1170,22 +1160,8 @@ async function send(i, taskNo, answer) {
 function renderTimer() {
   if (!state || state.finished) return;
 
-  if (state.tieBreaker?.phase === "RESULT") {
-    const remaining = Math.max(0, Math.ceil((Number(state.tieBreaker.resultUntil || 0) - (Date.now() + serverTimeOffset)) / 1000));
-    $("teamTimer").textContent = "RESULT 00:" + String(remaining).padStart(2, "0");
-    $("teamProgress").style.width = ((10 - remaining) / 10 * 100) + "%";
-    if (remaining <= 0 && !refreshInFlight) refresh();
-    return;
-  }
-
-  // Round 5: once every player has saved the image puzzle, show a shared
-  // 60-second countdown to the final leaderboard instead of waiting for the
-  // original round timer to expire.
-  const allPuzzleDoneAt = Number(state.round5AllCompletedAt || 0);
-  if (Number(state.rounds?.[Number(state.currentRound ?? -1)]?.roundNo) === 5 && allPuzzleDoneAt > 0) {
-    const remaining = Math.max(0, 90 - Math.floor((Date.now() + serverTimeOffset - allPuzzleDoneAt) / 1000));
-    $("teamTimer").textContent = "RESULT " + String(Math.floor(remaining / 60)).padStart(2, "0") + ":" + String(remaining % 60).padStart(2, "0");
-    $("teamProgress").style.width = ((90 - remaining) / 90 * 100) + "%";
+  if (state.finished) {
+    showFinal();
     return;
   }
 
@@ -1280,9 +1256,11 @@ function showFinal() {
   const root = $("result");
   if (!root) throw new Error("Result screen #result HTML me nahi mila.");
 
-  setText("winner", winner
+  const tieQuestionNo = Number(state.tieBreaker?.decidedQuestionNo || state.tieBreaker?.lastQuestionNo || 0);
+  const tieQuestionLabel = tieQuestionNo ? " • TIE BREAKER QUESTION " + tieQuestionNo : "";
+  setText("winner", (winner
     ? "🏆 " + (state.teams?.[winner]?.name || winner) + " WINS THIS MATCH!"
-    : "MATCH DRAW — ADMIN REVIEW REQUIRED");
+    : "MATCH DRAW — ADMIN REVIEW REQUIRED") + tieQuestionLabel);
 
   // Existing static result markup is supported; dynamic containers remain
   // optional. This avoids writing innerHTML to a missing DOM element.
