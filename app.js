@@ -25,8 +25,6 @@ let heartbeatTimer = null;
 let focusViolationTimer = null;
 let violationOverlay = null;
 let terminatedLocally = false;
-console.info("IKON Brain Battle client build:", IKON_CLIENT_BUILD);
-
 function getOrCreatePlayerId(regNo) {
   const key = "ikonBrainBattlePlayerId_" + regNo;
   let id = localStorage.getItem(key);
