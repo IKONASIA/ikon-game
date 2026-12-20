@@ -1,4 +1,4 @@
-const IKON_CLIENT_BUILD = "IKON-BB-25P-LOWLOAD-B2-GATED-SCORE-ROUND-FIX-2026-12-20-01";
+const IKON_CLIENT_BUILD = "IKON-BB-RESULTS-HEADER-SAFE-SCORE-2026-12-21-01";
 const API_URL = "https://script.google.com/macros/s/AKfycbzrKQ6DK0R8jjjmkIdptgWwTIkPmBa1IMKwR_Bgzy4Sivw_IA5ojRYIwPJZnI09d--AUw/exec";
 const $ = id => document.getElementById(id);
 let room = "";
