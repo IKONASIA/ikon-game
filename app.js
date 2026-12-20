@@ -474,7 +474,7 @@ function render() {
   }
 
   if (Number(state.round5AllCompletedAt || 0) > 0 && Number(r.roundNo) === 5) {
-    const remaining = Math.max(0, 60 - Math.floor((Date.now() + serverTimeOffset - Number(state.round5AllCompletedAt)) / 1000));
+    const remaining = Math.max(0, 90 - Math.floor((Date.now() + serverTimeOffset - Number(state.round5AllCompletedAt)) / 1000));
     $("feedback").textContent = "All players completed the image puzzle. Final leaderboard will appear in " + remaining + " seconds…";
   }
 
@@ -1163,9 +1163,9 @@ function renderTimer() {
   // original round timer to expire.
   const allPuzzleDoneAt = Number(state.round5AllCompletedAt || 0);
   if (Number(state.rounds?.[Number(state.currentRound ?? -1)]?.roundNo) === 5 && allPuzzleDoneAt > 0) {
-    const remaining = Math.max(0, 60 - Math.floor((Date.now() + serverTimeOffset - allPuzzleDoneAt) / 1000));
+    const remaining = Math.max(0, 90 - Math.floor((Date.now() + serverTimeOffset - allPuzzleDoneAt) / 1000));
     $("teamTimer").textContent = "RESULT " + String(Math.floor(remaining / 60)).padStart(2, "0") + ":" + String(remaining % 60).padStart(2, "0");
-    $("teamProgress").style.width = ((60 - remaining) / 60 * 100) + "%";
+    $("teamProgress").style.width = ((90 - remaining) / 90 * 100) + "%";
     return;
   }
 
