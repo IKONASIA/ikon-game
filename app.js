@@ -265,7 +265,7 @@ function startPolling() {
     poller = setTimeout(async () => {
       if (!refreshInFlight) await refresh();
       scheduleNextPoll();
-    }, state?.tieBreaker?.active && !Number(state.roundStartedAt || 0)
+    }, (Number(state?.currentRound) === 4 || state?.round5EarlyWin || (state?.tieBreaker?.active && !Number(state.roundStartedAt || 0)))
       ? 1000 + Math.floor(Math.random() * 300)
       : 10000 + Math.floor(Math.random() * 4000));
   };
@@ -373,6 +373,16 @@ function render() {
   const scores = state.scores || {};
 
   $("teamScore").textContent = scores[team] || 0;
+
+  if (state.round5EarlyWin && !state.finished) {
+    const lead = state.round5EarlyWin;
+    const winnerName = state.teams?.[lead.team]?.name || lead.team || "Leading team";
+    const remaining = Math.max(0, Math.ceil((Number(lead.endsAt || 0) - (Date.now() + serverTimeOffset)) / 1000));
+    $("teamTitle").textContent = "🏆 ROUND 5 • WINNING TEAM LOCKED";
+    $("tasks").innerHTML = `<article class="task task-premium"><h2>🏆 ${safe(winnerName)} IS LEADING</h2><p>${safe(lead.message || "All team members completed the Image Puzzle and this team has the higher total score.")}</p><h2 class="puzzle-result-countdown">LEADERBOARD IN ${remaining} SECONDS</h2><p>Game is paused. Final scores are locked.</p></article>`;
+    $("feedback").textContent = "All members of the leading team completed the Image Puzzle. Waiting for the 30-second result window.";
+    return;
+  }
 
   if (state.finished) {
     showFinal();
@@ -1163,7 +1173,14 @@ async function send(i, taskNo, answer) {
 ========================= */
 
 function renderTimer() {
-  if (!state || state.finished) return;
+  if (!state) return;
+
+  if (state.round5EarlyWin && !state.finished) {
+    const remaining = Math.max(0, Math.ceil((Number(state.round5EarlyWin.endsAt || 0) - (Date.now() + serverTimeOffset)) / 1000));
+    $("teamTimer").textContent = "RESULT 00:" + String(remaining).padStart(2, "0");
+    $("teamProgress").style.width = ((30 - remaining) / 30 * 100) + "%";
+    return;
+  }
 
   if (state.finished) {
     showFinal();
